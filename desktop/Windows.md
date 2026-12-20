@@ -14,4 +14,4 @@
 
 退出工坊后即可移走 EXE。如不再需要，可移除数据目录下的 app 和 desktop-profile。删除前请先导出需要保留的笔记，并移除依赖该路径的客户端配置。保留同目录的 token 和 history.json 可继续使用网页版的令牌和历史。
 
-接入工具和隐私细节见 [connect.md](connect.md) 和 [watch.md](watch.md)。组件授权见同目录的 Node-LICENSE.txt、WebView2-LICENSE.txt 和 WebView2-NOTICE.txt。
+接入工具和隐私细节见 [connect.md](../docs/connect.md) 和 [watch.md](../docs/watch.md)。桌面版所附组件的许可见应用目录中的 Node-LICENSE.txt、WebView2-LICENSE.txt 和 WebView2-NOTICE.txt。
