@@ -42,15 +42,15 @@ function toast(text){
   toastTimer=setTimeout(()=>$('toast').hidden=true,2600)
 }
 const prefs={name:'灯岬工坊',theme:'sunset',labels:true,still:matchMedia('(prefers-reduced-motion: reduce)').matches,pals:{},...stored('settings',{})}
-let demo=preview||params.has('demo'),online=false,snapshot={agents:[],history:[]},rows=[],prior=[],focused='',lastSignature
-let tags=new Map(),miniWindow,miniCtx
+let demo=preview||params.has('demo'),online=false,snapshot={agents:[],history:[]},rows=[],prior=[],focused='',lastSignature,lastStates
+let tags=new Map(),miniWindow,miniCtx,receivedAt
 if(isDefault(prefs.name))prefs.name=defaultName()
 const profiles=Object.keys(providers)
 const demoInfo=[
  ['codex','writing','编写本地缓存模块'],['claude','thinking','检查组件之间的数据流'],
  ['antigravity','working','运行预览任务'],['deepseek','testing','检查图表交互'],['gemini','reading','查阅接入文档']
 ].map(([provider,state,detail],i)=>({provider,id:'show'+i,name:providers[provider],state,detail,at:Date.now()-i*7000,source:'demo'}))
-const demoLog=demoInfo.map(({provider,state,at,source})=>({provider,state,at,source}))
+let demoLog=demoInfo.map(({provider,state,at,source})=>({provider,state,at,source}))
 let demoFrame=0
 function advance(manual=false){
   if(!demo || (!manual&&prefs.still) || document.hidden || $('dialog').open)return
@@ -58,7 +58,7 @@ function advance(manual=false){
   const [index,state,detail]=seq[demoFrame++%seq.length]
   const row=demoInfo[index]
   Object.assign(row,{state,detail,at:Date.now()})
-  demoLog.unshift({...row});demoLog.length=Math.min(50,demoLog.length)
+  demoLog=[{...row},...demoLog.slice(0,49)]
   refresh()
 }
 setInterval(advance,8500)
@@ -111,6 +111,11 @@ function openProfile(key){
     $('detail').after(jump)
   }
 }
+function tagStatus(tag,row){
+  tag.querySelector('.dot').style.color=tones[row.state]
+  tag.title=row.name+' · '+states[row.state]
+  tag.setAttribute('aria-label',tag.title)
+}
 function render(rows,onStage){
   const members=$('members'),labels=$('labels')
   const scrollX=members.scrollLeft
@@ -142,9 +147,7 @@ function render(rows,onStage){
     tag.className='tag'
     tag.innerHTML='<span><i class="dot"></i><label></label></span>'
     tag.querySelector('label').textContent=row.name
-    tag.querySelector('.dot').style.color=tones[row.state]
-    tag.title=row.name+' · '+states[row.state]
-    tag.setAttribute('aria-label',tag.title)
+    tagStatus(tag,row)
     tag.onclick=()=>openProfile(key)
     labels.append(tag);tags.set(key,tag)
   }
@@ -153,34 +156,51 @@ function render(rows,onStage){
 }
 function refresh(force=false){
   const actual=demo?demoInfo:online?snapshot.agents:[]
-  const keys=actual.map(keyOf)
-  prior=prior.filter(k=>keys.includes(k))
-  for(const key of keys)if(!prior.includes(key))prior.push(key)
-  const ordered=prior.map(k=>actual.find(a=>keyOf(a)===k))
-  const used=new Set()
+  const byKey=new Map(actual.map(row=>[keyOf(row),row]))
+  prior=[...new Set([...prior.filter(k=>byKey.has(k)),...byKey.keys()])]
+  const ordered=prior.map(k=>byKey.get(k))
+  const used=new Set(), groups=new Map()
+  for(const row of ordered){
+    if(!groups.has(row.provider))groups.set(row.provider,[])
+    groups.get(row.provider).push(row)
+  }
   rows=ordered.map(row=>{
-    const task=crew.get(keyOf(row))
+    const original=row,task=crew.get(keyOf(row))
     if(task)row={...row,name:task.id,detail:task.engine+' · '+task.id+' · '+task.now}
     const pref=prefs.pals[row.provider]||{}
     let kind=pref.kind??profiles.indexOf(row.provider)%8
     for(let i=0;i<8&&used.has(kind);i++)kind=(kind+1)%8
     used.add(kind)
-    const others=ordered.filter(r=>r.provider===row.provider)
+    const others=groups.get(row.provider)
     let name=pref.name||(row.provider==='other' && row.name==='自定义助手'?providers.other:row.name)
-    if(others.length>1&&(pref.name||others.filter(r=>r.name===row.name).length>1))name+=' · '+(others.indexOf(row)+1)
+    if(others.length>1&&(pref.name||others.some(r=>r!==original&&(crew.get(keyOf(r))?.id??r.name)===row.name)))name+=' · '+(others.indexOf(original)+1)
     return {...row,name,kind}
   })
   const rank=r=>keyOf(r)===focused?-1:['waiting','error'].includes(r.state)?0:working(r.state)?1:2
   const stage=rows.slice().sort((a,b)=>rank(a)-rank(b)||b.at-a.at).slice(0,8)
   const onStage=rows.filter(r=>stage.includes(r))
-  const signature=JSON.stringify([demo,online,rows.map(r=>[keyOf(r),r.name,r.state,r.kind,r.source]),onStage.map(keyOf)])
-  if(force||signature!==lastSignature){
-    render(rows,onStage)
+  const signature=JSON.stringify([demo,online,rows.map(r=>[keyOf(r),r.name,r.kind,r.source]),onStage.map(keyOf)])
+  const rebuild=force||signature!==lastSignature
+  if(rebuild||rows.some((row,i)=>row.state!==lastStates[i])){
+    if(rebuild)render(rows,onStage)
+    else{
+      // Keep focused buttons, scroll positions and the other portraits intact.
+      for(const [i,row] of rows.entries()){
+        if(row.state===lastStates[i])continue
+        $('members').children[i].querySelector('.state').replaceWith(stateNode(row.state))
+        const tag=tags.get(keyOf(row))
+        if(tag)tagStatus(tag,row)
+      }
+    }
     studio.assign(onStage)
+    lastStates=rows.map(row=>row.state)
     lastSignature=signature
     studio.paint(performance.now(),prefs.still)
+    paintMini()
   }
-  const msg=demo?'':!online?t('本机服务断开，正在重新连接…',"Local service disconnected. Reconnecting…"):snapshot.scanError?t('自动识别暂时不可用，正在重试',"Session detection unavailable. Retrying…"):snapshot.saveError?t('工作日志写入失败，正在重试',"Unable to save activity. Retrying…"):''
+  panels.sync()
+  const disconnected=viewer?t('配对电脑的服务已断开，正在重连…','Reconnecting to the paired computer…'):t('本机服务断开，正在重新连接…','Local service disconnected. Reconnecting…')
+  const msg=demo?'':!online?disconnected:snapshot.scanError?t('自动识别暂时不可用，正在重试',"Session detection unavailable. Retrying…"):snapshot.saveError?t('工作日志写入失败，正在重试',"Unable to save activity. Retrying…"):''
   $('notice').textContent=msg;$('notice').hidden=!msg
   $('live').className=online?'ok':'offline'
   $('live').title=online?t('已连接本机服务',"Connected to local service"):t('连接中',"Connecting")
@@ -208,23 +228,24 @@ function switchMode(on){
 const panels=setupPanels({
   prefs,portrait,stateNode,themes,save,stored,desktop,
   update(){save('settings',prefs);refresh(true)},
-  info:()=>({demo,history:demo?demoLog:snapshot.history,rows,watch:snapshot.watch,saved:snapshot.historySaved}),
+  info:()=>({demo,online,receivedAt,history:demo?demoLog:snapshot.history,rows,watch:snapshot.watch,
+    watching:snapshot.watching,saved:snapshot.historySaved,saveError:snapshot.saveError,scanError:snapshot.scanError}),
   toast
 })
 const peer=preview&&!viewer?null:companion({
   viewer,toast,isLive:()=>!demo&&online,
-  receive(list){
+  receive(list,paused=false){
     const first=!online
     online=Array.isArray(list)
-    const history=online?snapshot.history:[]
+    const history=(online||paused)?[...snapshot.history]:[]
     const agents=(list||[]).map(a=>{
       const last=snapshot.agents.find(b=>keyOf(a)===keyOf(b))
       if(last?.state===a.state)return last
       history.unshift(a)
       return a
     })
-    snapshot={agents,history:history.slice(0,100)}
-    if(!online||first)switchMode(!online)
+    snapshot={agents:paused?snapshot.agents:agents,history:history.slice(0,100)}
+    if(!paused&&(!online||first))switchMode(!online)
     refresh()
   }
 })
@@ -365,9 +386,38 @@ function paintMini(){
 icons();wordmark($('logo'));sky($('skyline'))
 window.addEventListener('resize',()=>sky($('skyline')))
 if(!preview){
-  const stream=new EventSource('/api/stream')
-  stream.onmessage=event=>{online=true;snapshot=JSON.parse(event.data);peer.send(snapshot.agents);refresh()}
-  stream.onerror=()=>{online=false;peer.disconnect();refresh()}
+  // Every connection starts with a full snapshot. Subsequent heartbeats can
+  // omit an unchanged journal. Older shared services always send both arrays.
+  let stream,retry,delay=400
+  function connect(){
+    clearTimeout(retry)
+    stream?.close()
+    const source=stream=new EventSource('/api/stream?compact=1')
+    source.onmessage=event=>{
+      if(source!==stream)return
+      const next=JSON.parse(event.data)
+      snapshot={...next,history:next.history??snapshot.history}
+      online=true
+      receivedAt=Date.now()
+      delay=400
+      peer.send(snapshot.agents)
+      fleet?.changed(snapshot.agents)
+      refresh()
+    }
+    source.onerror=()=>{
+      if(source!==stream)return
+      source.close()
+      stream=null
+      if(online){online=false;peer.pause();refresh()}
+      // EventSource permanently closes on some HTTP failures (e.g. 503).
+      retry=setTimeout(connect,delay)
+      delay=Math.min(8000,delay*2)
+    }
+  }
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!stream)connect()})
+  window.addEventListener('pagehide',()=>{clearTimeout(retry);stream?.close();stream=null})
+  window.addEventListener('pageshow',e=>{if(e.persisted)connect()})
+  connect()
 }
 let last=0
 function paint(){

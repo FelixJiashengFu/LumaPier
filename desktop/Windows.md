@@ -1,4 +1,4 @@
-# LumaPier · 灯岬工坊 1.3.0
+# LumaPier · 灯岬工坊 1.4.0
 
 双击 **LumaPier.exe**。首次启动会校验并展开内置组件，无需安装 Node.js、管理员权限或登录工坊。Windows x64 使用 .NET Framework 4.8，Windows ARM64 使用 .NET Framework 4.8.1。两个版本都需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。如果启动时提示缺少 WebView2，请先从微软安装 Evergreen Runtime。
 

@@ -47,6 +47,7 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
   const dialog=document.getElementById('fleet')
   let board={runs:[]},tools=[],selected='',focused='',tab='',body,nav,indicator,warning,cleanup
   let generation=0, polling=false, joined=false, dirty=false
+  let timer, stageKey='[]', crewKey=''
   const draft={}, lab={}, explorer={}
   async function request(body){
     if(!control)throw Error(locked())
@@ -64,7 +65,8 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
       if(!dialog.open||!await review(name,saved,data.review))throw new DOMException(t('已取消，未执行。','Cancelled. No changes made.'),'AbortError')
       data=await request({name,args:saved,ticket:data.review.ticket})
     }
-    if(!['snapshot','tools','engines','plan','analyze'].includes(name))void refresh()
+    // Successful dispatches refresh through onRun, after selecting the new run.
+    if(!['snapshot','tools','engines','plan','analyze','dispatch'].includes(name))void refresh()
     return data.result
   }
   const current=()=>board.runs.find(r=>r.id===selected)||board.runs[0]
@@ -72,36 +74,68 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
     document.querySelector('.fleet-review')?.close('cancel')
     dialog.close()
   }
-  dialog.onclose=()=>{cleanup?.();cleanup=null;generation++}
+  dialog.onclose=()=>{
+    cleanup?.();cleanup=null;generation++
+    // A demo or interrupted re-open must not detach a previously live board.
+    if(!joined&&crewKey){joined=true;void refresh()}
+    else schedule()
+  }
   dialog.onclick=e=>{if(e.target===dialog)close()}
   function banner(){
     const running=board.runs.reduce((n,r)=>n+r.tasks.filter(live).length,0)
     indicator.textContent=(board.hub?'Hub':t('本机','Local'))+' · '+(running?running+t(' 项待完成',' pending'):t('就绪','Ready'))
     indicator.dataset.ready='true'
   }
-  async function refresh(){
-    if(polling){dirty=true;return}
-    polling=true
+  function accept(next){
+    board=next
+    // Wall time and token counts update the board, not the studio portraits.
+    const key=JSON.stringify(board.runs.map(r=>r.tasks.map(t=>[t.stageKey,t.phase,t.now])))
+    if(key!==crewKey){crewKey=key;sync(board)}
+  }
+  function schedule(){
+    clearTimeout(timer)
+    if(!joined||document.hidden)return
+    const active=board.runs.some(r=>r.tasks.some(live))
+    if(dialog.open||active)timer=setTimeout(refresh,dialog.open&&active?1500:4000)
+  }
+  // The public stream only signals stage changes. Fetch details via the
+  // authenticated route, skipping unrelated log/CLI updates.
+  function changed(agents){
+    const key=JSON.stringify(agents.filter(a=>a.source==='worker').map(a=>[a.id,a.provider,a.state]))
+    if(key===stageKey)return
+    stageKey=key
+    if(joined&&!document.hidden)void refresh()
+  }
+  function refresh(){
+    if(!joined)return
+    if(polling){dirty=true;return polling}
+    clearTimeout(timer)
+    polling=readBoard(generation).finally(()=>{
+      polling=false
+      if(dirty){dirty=false;return refresh()}
+      schedule()
+    })
+    return polling
+  }
+  async function readBoard(version){
     try{
       const next=await call('snapshot')
-      const different=JSON.stringify(board.runs)!==JSON.stringify(next.runs)
-      board=next
-      sync(board)
-      if(dialog.open && joined){
+      if(version!==generation)return
+      const redraw=dialog.open&&tab==='runs'&&JSON.stringify(board.runs)!==JSON.stringify(next.runs)
+      accept(next)
+      if(dialog.open){
         banner()
         warning.hidden=true
-        if(tab==='runs'&&different)body.update?.()
+        if(redraw)body.update?.()
       }
     }catch(e){
-      if(dialog.open && joined){warning.hidden=false;warning.textContent=e.message;indicator.textContent=t('连接中断','Disconnected')}
-    }finally{
-      polling=false
-      if(dirty){dirty=false;void refresh()}
+      if(version===generation && dialog.open){warning.hidden=false;warning.textContent=e.message;indicator.textContent=t('连接中断','Disconnected')}
     }
   }
-  setInterval(()=>{
-    if(joined && !document.hidden && (dialog.open||board.runs.some(r=>r.tasks.some(live))))void refresh()
-  },3000)
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)clearTimeout(timer)
+    else if(joined)void refresh()
+  })
   function show(which){
     cleanup?.();cleanup=null
     tab=which
@@ -113,9 +147,11 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
       show('tools')
     }
     const onRun=async id=>{
-      selected=id;focused=''
+      const version=generation
       await refresh()
-      if(dialog.open)show('runs')
+      if(version!==generation||!dialog.open)return
+      selected=id;focused=''
+      show('runs')
     }
     const options={call,portrait,tools,onRun,openTools,run:current(),openPlan(batch){
       for(const k of Object.keys(draft))delete draft[k]
@@ -131,6 +167,8 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
   }
   async function open({runId,taskId,demo}={}){
     const version=++generation
+    clearTimeout(timer)
+    joined=false
     cleanup?.();cleanup=null
     if(runId)selected=runId
     focused=taskId||''
@@ -156,7 +194,7 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
     try{
       const [catalog,next]=await Promise.all([call('tools'),call('snapshot')])
       if(version!==generation||!dialog.open)return
-      board=next;tools=catalog;joined=true;sync(board);banner()
+      tools=catalog;joined=true;accept(next);banner();schedule()
       const tabs={plan:t('编排任务','Plan'),runs:t('运行与复核','Runs & review'),lab:t('研究工作台','Research'),tools:t('全部工具','All tools')}
       for(const [key,name] of Object.entries(tabs)){
         const btn=button(name,()=>show(key),'')
@@ -204,7 +242,7 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
     const summary=box('fl-summary'),tasks=box('fl-tasks'),controls=box('fl-controls')
     const detail=box('fl-detail')
     page.append(toolbar,summary,tasks,detail,controls,output)
-    let lastList='',lastTask='',lastControls=''
+    let lastList='',lastTask='',lastControls='',lastRows=''
     function update(){
       const run=current()
       const runs=board.runs.map(r=>[r.id,(r.repo.split(/[\\/]/).pop()||r.repo)+'  ·  '+r.id+(r.landed?t('  · 已写回','  · landed'):'')])
@@ -214,7 +252,7 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
       }
       picker.hidden=!run
       if(!run){
-        lastControls=lastTask=''
+        lastControls=lastTask=lastRows=''
         summary.replaceChildren(node('p','hint',t('还没有运行中的项目。编排任务并确认派工后，在这里查看进度和补丁。','No runs yet. Plan and dispatch tasks to follow progress and review changes here.')),
           button(t('编排任务','Plan tasks'),()=>show('plan'),'gold'))
         tasks.replaceChildren();detail.replaceChildren();controls.replaceChildren()
@@ -240,24 +278,35 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
         flow?.conflict&&t('存在合并冲突','Merge conflict'),flow?.failedCheck&&t('集成检查失败','Integration check failed'),
         run.landed&&t('已写回','Landed'),reported.length<run.tasks.length&&t('部分用量未知','Usage incomplete')]
       summary.append(node('p','fl-flags',flags.filter(Boolean).join('   ·   ')))
-      const old=tasks.querySelector('button:focus')?.dataset.task
-      const scroll=tasks.scrollTop
-      tasks.replaceChildren()
-      for(const [i,item] of run.tasks.entries()){
-        const pick=button('',()=>{focused=item.id;update()},'fl-task')
-        pick.dataset.task=item.id
-        pick.setAttribute('aria-pressed',item===task)
-        const name=node('strong','',item.id)
-        const worker=item.engine+(item.model?' · '+item.model:'')
-        const deps=item.dependsOn?.length?' ← '+item.dependsOn.join(', '):''
-        const state=node('span','fl-state',statusText(item.state));state.dataset.phase=item.phase
-        pick.append(portrait(kindOf(item.stageKey)??i%8),box('fl-name',name,node('small','',worker)),node('span','fl-role',statusText(item.role)+deps),state,
-          node('small','fl-time',time(item.elapsedMs)))
-        tasks.append(pick)
-        if(old===item.id)pick.focus({preventScroll:true})
+      const rowsKey=JSON.stringify([run.id,task?.id,run.tasks.map(item=>[
+        item.id,item.engine,item.model,item.role,item.dependsOn,item.state,item.phase,kindOf(item.stageKey)
+      ])])
+      if(lastRows!==rowsKey){
+        lastRows=rowsKey
+        const old=tasks.querySelector('button:focus')?.dataset.task
+        const scroll=tasks.scrollTop
+        tasks.replaceChildren()
+        for(const [i,item] of run.tasks.entries()){
+          const pick=button('',()=>{focused=item.id;update()},'fl-task')
+          pick.dataset.task=item.id
+          pick.setAttribute('aria-pressed',item===task)
+          const name=node('strong','',item.id)
+          const worker=item.engine+(item.model?' · '+item.model:'')
+          const deps=item.dependsOn?.length?' ← '+item.dependsOn.join(', '):''
+          const state=node('span','fl-state',statusText(item.state));state.dataset.phase=item.phase
+          pick.append(portrait(kindOf(item.stageKey)??i%8),box('fl-name',name,node('small','',worker)),node('span','fl-role',statusText(item.role)+deps),state,
+            node('small','fl-time',time(item.elapsedMs)))
+          tasks.append(pick)
+          if(old===item.id)pick.focus({preventScroll:true})
+        }
+        tasks.scrollTop=scroll
+      }else{
+        for(const [i,el] of tasks.querySelectorAll('.fl-time').entries()){
+          const elapsed=time(run.tasks[i].elapsedMs)
+          if(el.textContent!==elapsed)el.textContent=elapsed
+        }
       }
-      tasks.scrollTop=scroll
-      const taskKey=JSON.stringify([run.id,task?.id,task?.state,task?.attempts,task?.verdict,task?.verify,task?.changed])
+      const taskKey=JSON.stringify([run.id,task?.id,task?.state,task?.attempts,task?.verdict,task?.verify,task?.changed,task?.title,task?.effort,task?.outOfScope])
       if(task && taskKey!==lastTask){
         lastTask=taskKey
         const focus={...args,taskIds:[task.id]}
@@ -299,5 +348,5 @@ export function createFleet({control,portrait,showLive,sync,kindOf}){
     page.update=update
     update()
   }
-  return {open,close}
+  return {open,close,changed}
 }

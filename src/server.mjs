@@ -39,54 +39,91 @@ const reply = (res, code, data) => {
 }
 export async function launch({
   port = Number(process.env.LUMAPIER_PORT || 47631),
-  home = dataFolder(), engine, open = openBrowser,
+  home = dataFolder(), engine, open = openBrowser, createScanner,
   control = randomBytes(32).toString('hex'),
   watch = process.env.LUMAPIER_WATCH !== '0', history = process.env.LUMAPIER_HISTORY !== '0'
 } = {}) {
   if (!/^[a-f0-9]{64}$/.test(control)) throw Error('Invalid control key')
-  const scan = watch && (await import('./watch.mjs')).scanLocal
   await mkdir(home, {recursive:true,mode:0o700})
   const header = Buffer.from('Bearer '+await loadToken(home))
   const file = join(home,'history.json')
   const ledger = new Ledger(history ? await readHistory(file) : [])
-  const streams = new Set()
-  let snapshot = '', pending = Promise.resolve(), scanning = false, scanError = false, stopped = false, saveError = false
-  function update() {
-    const data = ledger.snapshot()
-    if (ledger.dirty && history) {
-      const json = JSON.stringify(data.history)
-      pending = pending.then(async () => {
-        const tmp = file+'.'+process.pid+'.tmp'
-        await writeFile(tmp,json,{mode:0o600})
+  const streams = new Map(), waiting = new WeakSet()
+  let snapshot = '', lastLive = '', closing, scanFailures = 0, saveError = false
+  let saving, unsaved, scanning, queued = false, wake
+  const scan = watch && (createScanner ?? (await import('./watch.mjs')).createLocalScanner)({onChange: schedule})
+
+  // A slow disk only needs the newest complete history after the write in progress.
+  async function flushHistory() {
+    const tmp = file+'.'+process.pid+'.tmp'
+    while (unsaved) {
+      const rows = unsaved
+      unsaved = undefined
+      try {
+        await writeFile(tmp,JSON.stringify(rows),{mode:0o600})
         await rename(tmp,file)
-        saveError=false
-      }).catch(()=>{
+        saveError = false
+      } catch {
         if (!saveError) console.warn('无法写入本地活动记录')
-        saveError=true
-        ledger.dirty=true
-      })
+        saveError = true
+        ledger.dirty = true
+      }
+    }
+    saving = undefined
+  }
+  function update() {
+    if (closing) return
+    const {agents,history:rows} = ledger.snapshot()
+    const changed = ledger.dirty
+    if (changed && history) {
+      unsaved = rows
+      saving ??= flushHistory()
     }
     ledger.dirty = false
-    const next = JSON.stringify({...data,watch,scanError,historySaved:history&&!saveError,saveError})
-    if (next === snapshot) return
-    snapshot = next
-    for (const res of streams) {
-      if (res.writableLength > 512*1024) res.destroy()
-      else res.write('data: '+next+'\n\n')
+    const live = {agents,watch,watching:!!scan?.watching?.(),scanError:scanFailures>0,historySaved:history&&!saveError,saveError}
+    const short = JSON.stringify(live)
+    if (!changed && short === lastLive) return
+    lastLive = short
+    snapshot = JSON.stringify({...live,history:rows})
+    for (const [res,compact] of streams) {
+      if (res.writableNeedDrain) {
+        // A stalled UI may miss several frames. Resync it once with the latest full state.
+        if (waiting.has(res)) continue
+        waiting.add(res)
+        res.once('drain',()=>{
+          waiting.delete(res)
+          if (streams.has(res)) res.write('data: '+snapshot+'\n\n')
+        })
+      } else res.write('data: '+(compact && !changed ? short : snapshot)+'\n\n')
     }
   }
   const fleet = workers({control,engine,openBrowser:open,onRows(rows){
     ledger.orchestrate(rows)
     update()
   }})
-  async function tick() {
-    if (scanning || stopped) return
-    scanning = true
-    fleet.tick()
-    try {
-      if (scan) {ledger.scan(await scan());scanError = false}
-    } catch {scanError = true;ledger.scan([])}
-    finally {scanning = false; if (!stopped) update()}
+  // Anchor the timer to the first write. Continuous logging must not defer a scan forever.
+  function schedule() {
+    if (closing || wake) return
+    wake = setTimeout(tick,32)
+  }
+  function tick() {
+    clearTimeout(wake)
+    wake = undefined
+    if (closing) return
+    if (scanning) { queued = true; return scanning }
+    if (!scan) return update()
+    scanning = Promise.resolve().then(scan).then(rows=>{
+      if (!closing) ledger.scan(rows)
+      scanFailures = 0
+    }).catch(()=>{
+      // Keep the last good state through a brief failure, then clear stale detections.
+      if (++scanFailures>=3 && !closing) ledger.scan([])
+    }).finally(()=>{
+      scanning = undefined
+      update()
+      if (queued) { queued = false; schedule() }
+    })
+    return scanning
   }
   const server = createServer({requestTimeout:10000,headersTimeout:8000},async (req,res)=>{
     for (const [k,v] of Object.entries(security)) res.setHeader(k,v)
@@ -127,8 +164,8 @@ export async function launch({
       if (path==='/api/stream') {
         if (streams.size >= 20) return reply(res,503,{error:'too many connections'})
         res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Connection':'keep-alive'})
-        res.write('retry: 2500\ndata: '+snapshot+'\n\n')
-        streams.add(res)
+        res.write('retry: 600\ndata: '+snapshot+'\n\n')
+        streams.set(res,req.url==='/api/stream?compact=1')
         res.on('close',()=>streams.delete(res))
         return
       }
@@ -139,20 +176,27 @@ export async function launch({
       res.end(content)
     } catch (e) { if (!res.headersSent) reply(res,e.code==='ENOENT'?404:500,{error:'request'}); else res.destroy() }
   })
-  update()
   await new Promise((resolve,reject)=>{ server.once('error',reject); server.listen(port,host,resolve) })
-  await tick()
+  update()
+  const workerPoll=setInterval(()=>fleet.tick(),1000)
   const polling=setInterval(tick,4000)
-  const ping=setInterval(()=>{for(const res of streams) res.write(': ping\n\n')},20000)
+  const ping=setInterval(()=>{
+    for (const res of streams.keys()) if (!res.writableNeedDrain) res.write(': ping\n\n')
+  },20000)
   async function stop() {
-    if (stopped) return pending
-    stopped=true
-    clearInterval(polling); clearInterval(ping)
-    for (const res of streams) res.end()
-    await new Promise(resolve=>{server.close(resolve); server.closeAllConnections()})
-    await Promise.all([pending,fleet.close()])
+    if (closing) return closing
+    clearInterval(polling); clearInterval(workerPoll); clearInterval(ping); clearTimeout(wake)
+    scan?.close?.()
+    for (const res of streams.keys()) res.end()
+    streams.clear()
+    closing = Promise.all([
+      new Promise(resolve=>{server.close(resolve); server.closeAllConnections()}),
+      scanning, saving, fleet.close()
+    ])
+    await closing
   }
   const url='http://'+host+':'+server.address().port
+  await tick()
   return {url,controlUrl:url+'/#workers='+control,stop}
 }
 function openBrowser(url) {

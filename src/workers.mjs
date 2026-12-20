@@ -65,21 +65,56 @@ function contextFor(board,args) {
 export function workers({control,engine=new Engine(),onRows,openBrowser}) {
   const credential = Buffer.from('Bearer '+control)
   const approvals = new Map()
-  let pending, tools, last, refreshed=0, stopped=false
-  async function snapshot(force=false) {
-    if (!force && last && Date.now()-refreshed<1500) return last
-    pending ??= engine.snapshot().then(board=>{
-      if (!stopped) {
-        onRows(project(board))
-        last = board
-        refreshed = Date.now()
-      }
+  let pending, tools, last, refreshed=0, stopped=false, nextTick=0
+  let changes=0, queued=false, failures=0, previous=''
+  function publish(rows) {
+    // "at" changes on every read of a running task. The ledger timestamps
+    // transitions, so elapsed time and private progress need no studio update.
+    const key=JSON.stringify(rows.map(r=>[r.id,r.provider,r.state,r.alias]))
+    if (previous===key) return
+    previous=key
+    onRows(rows)
+  }
+  function changed() {
+    if (stopped) return
+    if (pending) {queued=true;return}
+    void snapshot(true).catch(()=>{}) // tick retries failed reads, never actions
+  }
+  async function read() {
+    for (;;) {
+      const version=changes
+      queued=false
+      const board=await engine.snapshot(undefined,changed)
+      if (stopped) throw Error('Worker Orchestrator closed')
+      // An action completed while the old board was in flight. Neither cache
+      // that response nor hand it to a caller waiting for the post-action view.
+      if (version!==changes) continue
+      const rows=project(board)
+      last=board
+      refreshed=Date.now()
+      failures=0
+      const busy=board.runs.some(r=>r.tasks.some(t=>active.has(t.state)))
+      nextTick=refreshed+(busy ? (board.hub ? 900 : 1800) : 4000)
+      publish(rows)
       return board
-    }).catch(error=>{
-      last=undefined
-      if (!stopped) onRows([])
+    }
+  }
+  async function snapshot(force=false) {
+    if (pending) return pending
+    if (!force && last && Date.now()-refreshed<900) return last
+    pending=read().catch(error=>{
+      refreshed=0
+      failures++
+      nextTick=Date.now()+Math.min(15000, 900 * 2**(failures-1))
+      // Preserve the stage across a brief outage. Never leave a stale worker
+      // looking active indefinitely if the engine cannot be reached.
+      if (!stopped && failures>=3) publish([])
+      queued=false
       throw error
-    }).finally(()=>{pending=undefined})
+    }).finally(()=>{
+      pending=undefined
+      if (queued) changed()
+    })
     return pending
   }
   async function handle({name,args={},ticket}) {
@@ -113,7 +148,11 @@ export function workers({control,engine=new Engine(),onRows,openBrowser}) {
       if (!approval || hash!==approval.hash) throw Error('Review expired or inputs changed. Preview again.')
     }
     const result=await engine.call(name,args)
-    refreshed=0
+    if (needsReview(name,args) || name==='status' || name==='wait') {
+      changes++
+      refreshed=0
+      if (last) changed()
+    }
     return {result}
   }
   return {
@@ -139,7 +178,9 @@ export function workers({control,engine=new Engine(),onRows,openBrowser}) {
     },
     // Lazy: opening the status monitor never starts a Deno process.
     tick() {
-      if(last && !stopped && engine.active && Date.now()-refreshed>1800) void snapshot().catch(()=>{})
+      if (!last || stopped || pending || Date.now()<nextTick) return
+      if (!engine.active) {last=undefined;publish([]);return}
+      changed()
     },
     async close(){stopped=true;approvals.clear();await engine.close()}
   }

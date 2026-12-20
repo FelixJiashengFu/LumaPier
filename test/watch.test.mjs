@@ -193,3 +193,44 @@ test('Gemini full and incremental logs deduplicate against the same hook session
   assert.equal(rows[0].state, 'done')
   assert.equal(rows[0].id, 'gemini-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12))
 })
+
+test('split Cursor records survive polling without reinterpreting a touched old line', async t => {
+  const { save, poll, advance } = await setup(t)
+  const path = '.cursor/projects/work/agent-transcripts/s1/s1.jsonl'
+  await save(path, lines({ role: 'user' }))
+  assert.deepEqual(await poll(), [])
+  advance(1000)
+  await save(path, '{"type":"turn_en', true)
+  assert.deepEqual(await poll(), [])
+  advance(1000)
+  await save(path, 'ded","status":"ok"}', true)
+  assert.equal((await poll())[0].state, 'done')
+  advance(1000)
+  await save(path, '\n', true)
+  assert.equal((await poll())[0].at, now + 2000)
+})
+
+test('plain scanner uses polling only and reconciles an index with no native events', async t => {
+  const { save, poll, advance } = await setup(t)
+  assert.deepEqual(await poll(), [])
+  await save('.codex/sessions/2026/04/04/new.jsonl', lines(codex('web_search_begin')))
+  assert.equal(poll.watching(), false)
+  advance(12_000)
+  assert.equal((await poll())[0].state, 'reading')
+  poll.close()
+})
+
+test('a longer in-place rewrite must not be mistaken for an append of passive records', async t => {
+  const { save, poll, advance } = await setup(t)
+  const path = '.codex/sessions/2026/04/04/rewrite.jsonl'
+  await save(path, lines(codex('task_started')))
+  assert.equal((await poll())[0].state, 'thinking')
+  advance(1000)
+  await save(path, lines(codex('task_complete', 500), codex('token_count', 800)))
+  const [done] = await poll()
+  assert.equal(done.state, 'done')
+  assert.equal(done.at, now + 500)
+  advance(1000)
+  await save(path, lines(codex('token_count', 1500)), true)
+  assert.deepEqual(await poll(), [done])
+})

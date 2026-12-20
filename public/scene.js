@@ -10,16 +10,25 @@ export const stops=[...desks.map(([x,y],i)=>[x+(i%2?-6:6),y-3]),[256,128],[41,21
 const order={
   reading:[5,4,7],done:[4,5,7],idle:[4,5,7],waiting:[7,6],error:[6,7],testing:[3,1,6]
 }
-function course(a,b) {
+function course(old,b) {
   // The clear aisle runs between the two rows of desks.
-  const path=[]
+  const {x,y,path,seat}=old
   function via(n){
     const [x,y]=stops[n]
     if(n<4) return [[x,y],[x,y-9],[n===0?164:n===1?348:n===2?208:304,y-9],[n===0?164:n===1?348:n===2?208:304,188]]
     return [[x,y],[x,188]]
   }
-  path.push(...via(a),...via(b).reverse())
-  return path
+  // A newer state supersedes the previous destination. Continue to the
+  // aisle if already headed there, without visiting stale seats first.
+  const aisle=path.findIndex(point=>point[1]===188)
+  const start=!path.length?via(seat):aisle>=0?path.slice(0,aisle+1):[[x,188]]
+  const route=[...start,...via(b).reverse()]
+  let distance=0,px=x,py=y
+  for(const [nx,ny] of route){
+    distance+=Math.hypot(nx-px,ny-py)
+    px=nx;py=ny
+  }
+  return {path:route,speed:Math.max(.099,distance/1250)}
 }
 export class Studio {
   constructor(canvas,place) {
@@ -58,8 +67,9 @@ export class Studio {
       free.delete(m.seat)
       const [x,y]=stops[m.seat]
       m.x=old?.x??x;m.y=old?.y??y
-      m.path=old ? (old.seat===m.seat ? old.path : [...old.path,...course(old.seat,m.seat)]) : []
-      if(m.path.length>14)m.path=[[x,y]]
+      if(!old)m.path=[]
+      else if(old.seat===m.seat){m.path=old.path;m.speed=old.speed}
+      else Object.assign(m,course(old,m.seat))
       delete m.old
     }
     this.crew=crew
@@ -83,7 +93,7 @@ export class Studio {
     }
     for(const m of this.crew) {
       if(still){m.path=[];[m.x,m.y]=stops[m.seat]}
-      let left=dt*.099
+      let left=dt*(m.speed??.099)
       while(m.path.length&&left>0){
         const [x,y]=m.path[0],dx=x-m.x,dy=y-m.y,d=Math.hypot(dx,dy)
         if(dx)m.flip=dx>0
@@ -97,7 +107,7 @@ export class Studio {
       draw.push({y,paint:()=>{
         p.shadow(x,y,14,4)
         drawPal(c,row.kind,x,y,pose,t,moving?m.flip:x<256)
-        if(pose==='alert'){
+        if(row.state==='waiting'||row.state==='error'){
           const b=y-29+Math.round(Math.sin(t/240)*1.5)
           p.rect(x+15,b-5,5,10,'#ffba3d');p.rect(x+15,b+5,5,5,'#ffba3d')
         }

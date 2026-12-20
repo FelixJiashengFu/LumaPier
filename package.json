@@ -1,7 +1,7 @@
 {
   "name":"lumapier",
   "private":true,
-  "version":"1.3.0",
+  "version":"1.4.0",
   "description":"A local pixel-art studio for coding assistants and parallel worktrees",
   "type":"module",
   "engines":{"node":">=20"},
@@ -9,6 +9,7 @@
     "start":"node src/server.mjs --open",
     "serve":"node src/server.mjs",
     "test":"node --test",
+    "bench:sync":"node scripts/bench-sync.mjs",
     "bridge":"node src/bridge.mjs",
     "orchestrator":"deno run -A --no-config src/orchestrator/server/main.ts",
     "mcp":"node src/mcp.mjs"

@@ -37,7 +37,7 @@ function launchOptions(source, deno) {
   return { bin, env }
 }
 
-function connect(source, deno) {
+function connect(source, deno, changed) {
   const { bin, env } = launchOptions(source, deno)
   const child = spawn(bin, ['run', '-A', '--cached-only', '--no-config', '--no-lock', entry], {
     env, cwd: dirname(entry), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']
@@ -72,6 +72,7 @@ function connect(source, deno) {
   child.stdout.on('error', () => stop(new Error('Worker Orchestrator output closed')))
 
   function receive(reply) {
+    if (!failure && reply?.method === 'lumapier/changed' && reply.id === undefined) return changed()
     const p = pending.get(reply?.id)
     if (!p) return // Notification or late reply. Never replay timed-out operations.
     clearTimeout(p.timer)
@@ -133,6 +134,7 @@ export class Engine {
   #env
   #session
   #closed = false
+  #changed
   constructor({ deno, env = process.env } = {}) {
     this.#deno = deno
     this.#env = env
@@ -141,7 +143,7 @@ export class Engine {
   async #rpc(method, params) {
     if (this.#closed) throw new Error('Worker Orchestrator closed')
     if (!this.#session) {
-      const session = this.#session = connect(this.#env, this.#deno)
+      const session = this.#session = connect(this.#env, this.#deno, () => this.#changed?.())
       session.closed.then(() => { this.#session = undefined })
     }
     const session = this.#session
@@ -149,7 +151,10 @@ export class Engine {
     return session.request(method, params)
   }
   async tools() { return (await this.#rpc('tools/list')).tools }
-  async snapshot(runId) { return this.#rpc('lumapier/snapshot', {runId}) }
+  async snapshot(runId, changed) {
+    if (changed) this.#changed = changed
+    return this.#rpc('lumapier/snapshot', {runId, subscribe: !!changed})
+  }
   async analyze(args) { return this.#rpc('lumapier/analyze', args) }
   async call(name, args = {}) {
     const answer = await this.#rpc('tools/call', { name, arguments: args })
@@ -165,6 +170,7 @@ export class Engine {
   }
   async close() {
     this.#closed = true
+    this.#changed = undefined
     await this.#session?.stop()
   }
 }

@@ -14,7 +14,7 @@ const root = resolve(__dirname, '../..')
 const runtime = !app.isPackaged && process.env.LUMAPIER_NODE
   ? resolve(process.env.LUMAPIER_NODE)
   : join(process.resourcesPath, 'node', 'bin', 'node')
-const version = '1.3.0'
+const version = '1.4.0'
 const scratch = selfTest ? mkdtempSync(join(tmpdir(), 'lumapier-qa-')) : null
 app.setName('LumaPier')
 app.enableSandbox()

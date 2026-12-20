@@ -11,9 +11,9 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyDescription("本地 AI 助手像素工作室")]
 [assembly: AssemblyProduct("LumaPier")]
 [assembly: AssemblyCompany("LumaPier")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyInformationalVersion("1.3.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyInformationalVersion("1.4.0")]
 namespace LumaPier {
     internal static class Bootstrap {
         [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
@@ -34,7 +34,7 @@ namespace LumaPier {
             using(var manifest=app.GetManifestResourceStream("studio.files")) {
                 string tag=Sum(manifest).Substring(0,16);
                 manifest.Position=0;
-                var baseDir=Path.Combine(home,"app","1.3.0-"+tag);
+                var baseDir=Path.Combine(home,"app","1.4.0-"+tag);
                 Directory.CreateDirectory(baseDir);
                 using(var list=new StreamReader(manifest))
                 using(var zip=new ZipArchive(payload,ZipArchiveMode.Read)) {

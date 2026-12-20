@@ -23,7 +23,7 @@ The desktop app generates commands using its bundled Node.js runtime. The exampl
 | Google Cloud Code | `cloudcode` | — | VS Code tasks |
 | Custom scripts | `other` | — | CLI, HTTP, MCP |
 
-LumaPier checks active logs every four seconds and looks for new files about every 12 seconds. It monitors up to 12 recent sessions. Browser chats and remote tasks need a local reporting channel. Timestamp-free Cursor transcripts require a new entry after detection. Compressed dsh logs require Node.js with Zstandard support.
+In 1.4.0, LumaPier watches up to 128 known directories without recursion. It groups writes for 32 ms from the first notification, then reads the latest recognizable state. Active logs are also checked every four seconds and directories are rediscovered about every 12 seconds. These checks cover unsupported volumes, missing client roots and lost notifications. See [local sync measurements](sync.md). It monitors up to 12 recent sessions. Browser chats and remote tasks need a local reporting channel. Timestamp-free Cursor transcripts require a new entry after detection. Compressed dsh logs require Node.js with Zstandard support.
 
 ## Track a command or report a phase
 
@@ -70,6 +70,12 @@ Content-Length: 53
 ```
 
 Use 1–64 ASCII letters, digits, dots, underscores or hyphens for IDs. States are `thinking`, `reading`, `writing`, `working`, `testing`, `waiting`, `idle`, `done` and `error`.
+
+## Live stream
+
+`GET /api/state` and `GET /api/stream` retain full snapshots. The studio opts into `GET /api/stream?compact=1`. The first frame on every connection includes the full journal. On later frames, retain the previous journal if `history` is absent and replace it whenever present, including an empty array. Slow readers can receive the latest full state in place of intermediate frames. Use the stream for current state. For an audit trail, keep the original event log.
+
+**Settings** shows the last received state time and whether any native directory subscriptions are active. Keepalives do not advance that clock. If the local service drops while the WebRTC channel stays open, sharing can resume within 15 seconds. The viewer clears stale activity while waiting. Pair again if the channel closes or the grace period expires.
 
 ## Troubleshooting and privacy
 

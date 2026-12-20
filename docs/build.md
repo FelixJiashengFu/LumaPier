@@ -19,6 +19,8 @@ npm start
 
 Use `npm run serve` to run without opening a browser. In a second terminal, try `node src/bridge.mjs run other -- node --test`. Stop with Ctrl+C or `node src/stop.mjs`. See the [integration guide](integrations.md) for data sources and opt-out settings.
 
+Run `npm run bench:sync` to [measure file-to-stream latency](sync.md) with temporary logs. The benchmark needs no credentials or running studio.
+
 ## Windows
 
 Use PowerShell on a Windows system with .NET Framework 4.8 and the WebView2 Runtime. For ARM64, use Windows 11 with .NET Framework 4.8.1 and a recent .NET SDK for Roslyn. The architecture must match the machine running the smoke test.

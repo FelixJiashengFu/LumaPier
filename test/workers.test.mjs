@@ -218,3 +218,60 @@ test('local, ACP, cloud and unknown engines map to safe studio identities and st
   assert.equal(new Set(tasks.map(task => task.stageKey)).size, 4)
   assert.ok(!JSON.stringify(agents).includes('private-'))
 })
+
+test('worker notifications share in-flight reads and follow a burst with one fresh snapshot', async t => {
+  const { engine, call, get } = await fixture(t)
+  let notify, release, reads=0
+  const blocked=new Promise(resolve=>{release=resolve})
+  engine.snapshot=async (runId, changed)=>{
+    assert.equal(runId, undefined)
+    notify=changed
+    const value=structuredClone(engine.board)
+    if (++reads===2) await blocked
+    return value
+  }
+  assert.equal(reads, 0)
+  await call('tools')
+  await call('snapshot')
+  notify()
+  engine.board.runs[0].tasks[0].state='done'
+  for(let n=0;n<25;n++) notify()
+  assert.equal(reads, 2)
+  release()
+  await new Promise(resolve=>setImmediate(resolve))
+  const { result }=await call('snapshot')
+  assert.equal(reads, 3)
+  assert.equal(result.runs[0].tasks[0].state, 'done')
+  assert.equal(result.runs[0].tasks[0].sessionId, undefined)
+  const state=JSON.parse(await get('/api/state'))
+  assert.equal(state.agents[0].state, 'done')
+  assert.deepEqual(state.history.map(h=>h.state).sort(), ['done','testing'])
+})
+
+test('an old worker read cannot overwrite a completed action or erase the stage on a transient failure', async t => {
+  const { engine, call, get }=await fixture(t)
+  let release, notify, reads=0
+  const blocked=new Promise(resolve=>{release=resolve})
+  engine.snapshot=async (_runId, changed)=>{
+    notify=changed
+    const value=structuredClone(engine.board)
+    if (++reads===2) await blocked
+    if (reads===4) throw Error('Temporary failure')
+    return value
+  }
+  await call('snapshot')
+  notify()
+  engine.board.runs[0].tasks[0].state='done'
+  await call('status')
+  release()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(reads, 3)
+  assert.equal((await call('snapshot')).result.runs[0].tasks[0].state, 'done')
+  notify()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(reads, 4)
+  assert.equal(JSON.parse(await get('/api/state')).agents[0].state, 'done')
+  assert.equal((await call('snapshot')).status, 200)
+  assert.equal(reads, 5)
+  assert.deepEqual(JSON.parse(await get('/api/state')).history.map(h=>h.state).sort(), ['done','testing'])
+})

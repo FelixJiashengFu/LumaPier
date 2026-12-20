@@ -76,6 +76,10 @@ dialog::backdrop{background:#080c20a8;backdrop-filter:blur(3px)}
 h3{font-size:15px;margin:14px 0 7px}
 small,.hint,.empty{font-size:13px;color:var(--hint);line-height:1.7}
 .hint{margin:9px 0}
+#syncInfo{display:flex;flex-wrap:wrap;align-items:center;gap:5px 9px;padding:9px 12px;background:#142434;border:1px solid #315062;border-radius:9px;font-size:13px}
+#syncInfo .dot{color:var(--green);box-shadow:0 0 6px #56ecac66}
+#syncInfo.warning .dot{color:var(--gold);box-shadow:none}
+#syncInfo time{margin-left:auto;color:var(--hint);font-variant-numeric:tabular-nums}
 .field{display:block;width:100%;font-size:14px;margin:6px 0 15px;background:#151c32;border:1px solid #404e70;padding:10px 12px;border-radius:8px;color:#f8f8ff}
 textarea{resize:vertical;min-height:110px;line-height:1.6}
 input[type=checkbox]{width:18px;height:18px;accent-color:var(--gold)}

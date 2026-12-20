@@ -349,6 +349,20 @@ function send(msg: unknown) {
   }).catch((e) => log("stdout write failed", String(e)));
 }
 
+// Coalesce bursts of progress without sending worker data or delaying all
+// updates until a busy stream goes quiet. Only a private snapshot opts in.
+let studioTimer: ReturnType<typeof setTimeout> | undefined;
+let lastStudioSignal = -Infinity;
+function studioChanged() {
+  // The snapshot scans the run directory. Limit sustained ACP progress
+  // traffic to four signals per second, with a shorter delay after silence.
+  studioTimer ??= setTimeout(() => {
+    studioTimer = undefined;
+    lastStudioSignal = performance.now();
+    send({ jsonrpc: "2.0", method: "lumapier/changed" });
+  }, Math.max(100, 250 - (performance.now() - lastStudioSignal)));
+}
+
 const reply = (id: unknown, result: unknown) => send({ jsonrpc: "2.0", id, result });
 const replyError = (id: unknown, code: number, message: string) => send({ jsonrpc: "2.0", id, error: { code, message } });
 
@@ -445,6 +459,11 @@ async function handle(msg: any) {
         return reply(msg.id, {});
       // LumaPier private stdio extensions. No extra tools exposed to MCP clients.
       case "lumapier/snapshot":
+        if (!connected && msg.params?.subscribe === true && !msg.params?.runId) {
+          H.onStudioChange(studioChanged);
+          clearTimeout(studioTimer); // This full snapshot covers pending changes.
+          studioTimer = undefined;
+        }
         return reply(msg.id, { ...H.panelSnapshot(true, msg.params?.runId), hub: connected });
       case "lumapier/analyze":
         return reply(msg.id, analyzeTable(object(msg.params)));

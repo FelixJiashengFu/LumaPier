@@ -286,6 +286,11 @@ function repoLock(repo: string): Mutex {
   return repoLocks.get(k)!;
 }
 
+// The private LumaPier stdio session registers one stable observer.
+export function onStudioChange(listener: () => void) {
+  listeners.add(listener);
+}
+
 function notify() {
   for (const l of [...listeners]) l();
 }

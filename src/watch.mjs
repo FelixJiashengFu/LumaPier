@@ -2,10 +2,11 @@
 import { createHash } from 'node:crypto'
 import { lstat, open, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import * as zlib from 'node:zlib'
 import { providers } from '../public/model.js'
+import { notifications } from './watch-notifications.mjs'
 
 const decompress = zlib.zstdDecompress && promisify(zlib.zstdDecompress)
 const minute = 60_000
@@ -159,7 +160,7 @@ function classifyRow(provider, row, observedAt) {
   if (state) return { state, at }
 }
 
-function parseTail(provider, data, truncated, observedAt) {
+function parseTail(provider, data, truncated, observedAt, partial) {
   // Parse backwards. Ignore an incomplete last write, usage summaries and passive metadata.
   let end = data.length
   while (end > 0) {
@@ -169,10 +170,18 @@ function parseTail(provider, data, truncated, observedAt) {
       try {
         const event = classifyRow(provider, JSON.parse(data.toString('utf8', start, end)), observedAt)
         if (event) return event
-      } catch { /* partial or unrecognised log line */ }
+      } catch {
+        if (end === data.length) partial?.(start)
+      }
     }
     end = start - 1
   }
+}
+
+// Match an append boundary without retaining any text from local logs.
+// Truncation, file rotation or a different suffix forces a full tail parse.
+function fingerprint(bytes, end) {
+  return createHash('sha256').update(bytes.subarray(Math.max(0, end - 128), end)).digest('hex')
 }
 
 async function readLatest(file, previous) {
@@ -205,16 +214,31 @@ async function readLatest(file, previous) {
     // Older Cursor transcripts lack timestamps. A touched file is not a new turn.
     const observed = provider === 'cursor' && previous && size > previous.size &&
       mtimeMs > previous.mtimeMs && previous.ino === file.ino
-    const start = Math.max(observed ? previous.size : 0, size - chunk)
-    const tail = await read(size - start, start)
-    const recent = parseTail(provider, tail, start > 0 && start !== previous?.size,
-      observed ? Math.floor(mtimeMs) : undefined)
-    let event = recent
-    if (!recent && start && !observed) {
-      // A large context or compaction record can hide the actual last action.
-      const offset = Math.max(0, size - 8 * chunk)
+    // Keep only a byte offset for split Cursor records, never the text.
+    const floor = observed ? previous.partial ?? previous.size : 0
+    let start = size, tail = Buffer.alloc(0), event
+    // Short events dominate busy logs. Expand only when passive metadata,
+    // a partial line or compaction has hidden the latest recognised action.
+    for (const window of [8192, chunk, 8 * chunk]) {
+      const offset = Math.max(floor, size - window)
       const extra = await read(start - offset, offset)
-      event = parseTail(provider, Buffer.concat([extra, tail]), offset > 0)
+      if (extra.length !== start - offset) throw Error('Incomplete read')
+      tail = tail.length ? Buffer.concat([extra, tail]) : extra
+      start = offset
+      if (provider !== 'cursor' && !file.boundary && tail.at(-1) === 10) {
+        file.boundary = fingerprint(tail, tail.length)
+      }
+      const end = previous?.size - start
+      if (previous?.boundary && !previous.retry && previous.ino === file.ino && size > previous.size &&
+          end >= Math.min(128, previous.size) && fingerprint(tail, end) === previous.boundary) {
+        // A stream of usage records should not repeatedly parse megabytes
+        // of earlier actions. Only complete, verified boundaries qualify.
+        event = parseTail(provider, tail.subarray(end), false)
+        break
+      }
+      event = parseTail(provider, tail, start > floor, observed ? Math.floor(mtimeMs) : undefined,
+        provider === 'cursor' ? pos => { file.partial = offset + pos } : undefined)
+      if (event || offset === floor) break
     }
     // Gemini filenames contain a short suffix. Hooks use the ID in the header.
     if (event && provider === 'gemini') {
@@ -265,44 +289,75 @@ function dateFolders(now) {
 
 // Discover only specific levels, never recurse into projects, uploads or attachment trees.
 async function inventory({ home, codexHome, claudeHome }, now) {
-  const files = []
+  const files = new Map(), targets = new Map(), reload = new Map()
+  // Include the known ancestors of missing indexes (first session of a
+  // new day, month, etc.). Never subscribe to the user's entire home.
+  function index(root, suffix) {
+    for (const part of suffix.split('/')) {
+      if (!targets.has(root)) targets.set(root, new Set())
+      if (targets.get(root) instanceof Set) targets.get(root).add(part)
+      root = join(root, part)
+    }
+    return root
+  }
   function add(provider, path, session) {
-    files.push({ path, provider, id: publicId(provider, session) })
+    files.set(path, { path, provider, id: publicId(provider, session) })
   }
   async function eachDir(root, visit, cap = 512) {
+    targets.set(root, null)
     const dirs = (await entries(root)).filter(d => d.isDirectory()).slice(-cap)
     await batch(dirs, 6, d => visit(join(root, d.name), d.name))
   }
   async function logs(dir, provider, match = /\.jsonl$/) {
-    const list = (await entries(dir)).filter(d => d.isFile() && match.test(d.name)).slice(-512)
-    for (const item of list) {
-      let name = basename(item.name, '.jsonl')
-      if (provider === 'codex') name = name.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)?.[0] ?? name
-      if (provider === 'deepseek') name = join(dir, name)
-      add(provider, join(dir, item.name), name)
+    targets.set(dir, match)
+    let previous = new Set()
+    async function list(changed) {
+      const logs = (await entries(dir)).filter(d => d.isFile() && match.test(d.name)).slice(-512)
+      const paths = new Set()
+      for (const item of logs) {
+        const path = join(dir, item.name)
+        paths.add(path)
+        if (previous.has(path)) continue
+        let name = basename(item.name, '.jsonl')
+        if (provider === 'codex') name = name.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)?.[0] ?? name
+        if (provider === 'deepseek') name = join(dir, name)
+        add(provider, path, name)
+        changed?.add(path)
+      }
+      for (const path of previous) if (!paths.has(path)) {
+        files.delete(path)
+        changed?.add(path)
+      }
+      previous = paths
     }
+    reload.set(dir, list)
+    await list()
   }
   const geminiRoot = join(home, '.gemini')
   await Promise.all([
-    ...[...dateFolders(now)].map(day => logs(join(codexHome, 'sessions', day), 'codex')),
-    eachDir(join(claudeHome, 'projects'), dir => logs(dir, 'claude'), 128),
+    ...[...dateFolders(now)].map(day => logs(index(codexHome, 'sessions/' + day), 'codex')),
+    eachDir(index(claudeHome, 'projects'), dir => logs(dir, 'claude'), 128),
     ...['antigravity', 'antigravity-cli', 'antigravity-ide'].map(client =>
-      eachDir(join(geminiRoot, client, 'brain'), (dir, id) =>
+      eachDir(index(geminiRoot, client + '/brain'), (dir, id) =>
         add('antigravity', join(dir, '.system_generated', 'logs', 'transcript.jsonl'), id))),
-    eachDir(join(home, '.deepseek-harness', 'runs'), dir => logs(dir, 'deepseek'), 96),
-    eachDir(join(home, '.dsh', 'sessions'), dir => eachDir(dir, (folder, id) => {
+    eachDir(index(join(home, '.deepseek-harness'), 'runs'), dir => logs(dir, 'deepseek'), 96),
+    eachDir(index(join(home, '.dsh'), 'sessions'), dir => eachDir(dir, (folder, id) => {
       add('deepseek', join(folder, 'session.v4.jsonl.zstd'), id)
       add('deepseek', join(folder, 'session.v4.jsonl'), id)
     }), 64),
-    eachDir(join(geminiRoot, 'tmp'), dir => logs(join(dir, 'chats'), 'gemini', /^session-.*\.jsonl?$/), 96),
-    eachDir(join(home, '.copilot', 'session-state'), (dir, id) =>
+    eachDir(index(geminiRoot, 'tmp'), dir => logs(join(dir, 'chats'), 'gemini', /^session-.*\.jsonl?$/), 96),
+    eachDir(index(join(home, '.copilot'), 'session-state'), (dir, id) =>
       add('copilot', join(dir, 'events.jsonl'), id)),
-    eachDir(join(home, '.cursor', 'projects'), async dir => {
+    eachDir(index(join(home, '.cursor'), 'projects'), async dir => {
       const transcripts = join(dir, 'agent-transcripts')
       await eachDir(transcripts, (folder, id) => add('cursor', join(folder, id + '.jsonl'), id))
     }, 96)
   ])
-  return files
+  for (const path of files.keys()) {
+    const parent = dirname(path)
+    if (!targets.has(parent)) targets.set(parent, null)
+  }
+  return { files, targets, reload }
 }
 
 function project(file, now) {
@@ -327,20 +382,36 @@ function project(file, now) {
 }
 
 export function createLocalScanner({
-  home = homedir(), codexHome = join(home, '.codex'), claudeHome = join(home, '.claude'),
-  now = Date.now
+  home, codexHome, claudeHome, now = Date.now, onChange
 } = {}) {
-  let catalog = [], refreshed = -Infinity, cache = new Map(), running
+  const user = home ?? homedir()
+  const roots = {
+    home: user,
+    codexHome: codexHome || (!home && process.env.CODEX_HOME) || join(user, '.codex'),
+    claudeHome: claudeHome || (!home && process.env.CLAUDE_CONFIG_DIR) || join(user, '.claude')
+  }
+  const hints = onChange && notifications(onChange)
+  let catalog, refreshed = -Infinity, checked = -Infinity, cache = new Map(), running
   async function poll() {
     const time = now()
-    const refresh = time < refreshed || time - refreshed >= 12_000
+    const { changed, discover, recheck } = hints?.take() ?? {}
+    const refresh = discover || time < refreshed || time - refreshed >= 12_000
     if (refresh) {
-      catalog = await inventory({ home, codexHome, claudeHome }, time)
+      catalog = await inventory(roots, time)
       refreshed = time
+    } else if (changed?.size) {
+      const folders = new Set([...changed].filter(path => !catalog.files.has(path)).map(dirname))
+      await batch([...folders], 6, dir => catalog.reload.get(dir)?.(changed))
     }
-    const candidates = []
-    await batch(catalog, 12, async file => {
-      if (!refresh && !cache.has(file.path)) return
+    // Check only signalled files during a burst. Never let a noisy writer
+    // starve reconciliation for other sessions on a lossy filesystem.
+    const all = refresh || recheck || !changed?.size || time < checked || time - checked >= 4000
+    if (all) checked = time
+    const paths = refresh ? catalog.files.keys() : all ? new Set([...cache.keys(), ...(changed ?? [])]) : changed
+    const candidates = all ? [] : [...cache.values()].filter(file => !changed.has(file.path))
+    await batch([...paths], 12, async path => {
+      const file = catalog.files.get(path)
+      if (!file) return
       try {
         const stat = await lstat(file.path)
         if (!stat.isFile() || stat.mtimeMs > time + 10_000) return
@@ -355,16 +426,20 @@ export function createLocalScanner({
     })
     const next = new Map()
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
-    await batch(candidates.slice(0, 40), 3, async file => {
+    const recent = candidates.slice(0, 40)
+    if (refresh) await hints?.reconcile(catalog.files, recent, catalog.targets)
+    await batch(recent, 3, async file => {
       const previous = cache.get(file.path)
       const same = previous && previous.ino === file.ino && file.size >= previous.size
+      if (same && !previous.retry && file.size === previous.size && file.mtimeMs === previous.mtimeMs) {
+        next.set(file.path, previous)
+        return
+      }
       let event = same ? previous.event : undefined
       let retry = false
-      if (!same || previous.retry || file.size !== previous.size || file.mtimeMs !== previous.mtimeMs) {
-        try {
-          event = await readLatest(file, previous) ?? event
-        } catch { retry = true }
-      }
+      try {
+        event = await readLatest(file, previous) ?? event
+      } catch { retry = true }
       next.set(file.path, { ...file, event, retry })
     })
     cache = next
@@ -379,10 +454,10 @@ export function createLocalScanner({
     }
     return rows
   }
-  return () => running ??= poll().finally(() => { running = undefined })
+  const scan = () => running ??= poll().finally(() => { running = undefined })
+  scan.close = () => hints?.close()
+  scan.watching = () => hints?.watching() ?? false
+  return scan
 }
 
-export const scanLocal = createLocalScanner({
-  codexHome: process.env.CODEX_HOME || undefined,
-  claudeHome: process.env.CLAUDE_CONFIG_DIR || undefined
-})
+export const scanLocal = createLocalScanner()

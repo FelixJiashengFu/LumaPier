@@ -101,6 +101,9 @@ test('local fixture workers review, persist, integrate, preview and land in an i
       `]
     }])
     const engine = open()
+    let signal
+    const changed = new Promise(resolve => { signal = (...args) => resolve(args) })
+    await engine.snapshot(undefined, signal)
     const dispatch = await engine.call('dispatch', {
       repo, engine: 'fixture', requireReview: true, requireAcceptance: true, strictScope: true,
       tasks: [
@@ -116,6 +119,13 @@ test('local fixture workers review, persist, integrate, preview and land in an i
     assert.deepEqual((await engine.snapshot('unrelated')).runs, [])
     assert.deepEqual((await engine.snapshot(runId)).runs.map(run => run.id), [runId])
     assert.match(await waiting, /have finished/)
+    // No polling here. The opt-in private notification carries no task data.
+    let timeout
+    const missing = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(Error('Missing worker notification')), 2000)
+    })
+    try { assert.deepEqual(await Promise.race([changed, missing]), []) }
+    finally { clearTimeout(timeout) }
     // A bare PASS lacks evidence. The integration gate must reject it.
     await assert.rejects(engine.call('integrate', { runId }), /review|check/i)
     await engine.call('retry', { runId, taskId: 'check', feedback: 'include-evidence', fresh: true })

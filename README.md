@@ -33,7 +33,7 @@ Open **Live → Workers → Plan** and choose **Preview plan** without a project
 
 Select a character to inspect reports and patches, retry a task or preview a write after review. **Research** includes offline paired measurements and a local workbench for mathematics and manuscripts. See the [guide and all 23 tools](docs/workers.md#workers-in-lumapier).
 
-Workers ships with the 1.3.0 source and desktop builds. If the latest download is still 1.2.0, [run from source](#run-from-source) with Deno 2 installed. Dispatch requires Git and configured workers, can send project content to providers and may incur charges. Use trusted projects and checks. The online demo and paired viewers cannot dispatch work.
+Workers is included from 1.3.0 onward. For the new live updates, use a 1.4.0 build or [run from source](#run-from-source) with Deno 2 installed. Dispatch requires Git and configured workers, can send project content to providers and may incur charges. Use trusted projects and checks. The online demo and paired viewers cannot dispatch work.
 
 ## Get LumaPier
 
@@ -52,7 +52,7 @@ Windows builds are unsigned. Mac builds are ad-hoc signed and have not been nota
 
 ## Read the room
 
-Start a task in your usual client while **Live** is selected. LumaPier checks active logs every four seconds and looks for new files about every twelve seconds. If no character appears, choose **Connect** for a local test and client-specific instructions.
+Start a task in your usual client while **Live** is selected. In 1.4.0, file notifications wake the monitor as logs change. Periodic checks cover missed writes. **Settings** shows the detection mode and last sync time. If no character appears, choose **Connect** for a local test and client-specific instructions.
 
 <img src="docs/media/studio-en.png" width="100%" alt="Five sample sessions. Codex is writing, Claude Code is thinking, Antigravity is working, DeepSeek is testing and Gemini CLI is reading.">
 

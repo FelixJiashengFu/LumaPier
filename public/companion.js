@@ -6,39 +6,71 @@ import { providers, states, t } from './locale.js'
 const $=id=>document.getElementById(id)
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const kind='lp1.'
-const encode=desc=>kind+btoa(JSON.stringify({type:desc.type,sdp:desc.sdp}))
+// Older lp1 hosts ignore extra reply fields and older viewers only accept arrays.
+const encode=desc=>kind+btoa(JSON.stringify({type:desc.type,sdp:desc.sdp,pause:desc.type==='answer'}))
 function decode(value,type){
   const s=value.trim().replace(/\s/g,'')
   if(!s.startsWith(kind)||s.length>24000)throw Error()
   const data=JSON.parse(atob(s.slice(kind.length)))
   if(data.type!==type||typeof data.sdp!=='string'||!/^m=application /m.test(data.sdp)||
     /^m=(?!application )/m.test(data.sdp)||/^a=candidate:.* typ (?:relay|srflx|prflx)/m.test(data.sdp))throw Error()
-  return {type,sdp:data.sdp}
+  return {type,sdp:data.sdp,pause:data.pause===true}
 }
 export function readFrame(raw){
   if(typeof raw!=='string'||raw.length>6400)throw Error()
   const items=JSON.parse(raw)
   if(!Array.isArray(items)||items.length>40)throw Error()
-  return items.map(([id,provider,state])=>{
-    if(!Number.isSafeInteger(id)||id<1||typeof provider!=='string'||!Object.hasOwn(providers,provider)||
+  const ids=new Set()
+  return items.map(item=>{
+    if(!Array.isArray(item)||item.length!==3)throw Error()
+    const [id,provider,state]=item
+    if(!Number.isSafeInteger(id)||id<1||ids.has(id)||typeof provider!=='string'||!Object.hasOwn(providers,provider)||
        typeof state!=='string'||!Object.hasOwn(states,state))throw Error()
+    ids.add(id)
     return {id:String(id),provider,state,name:providers[provider],source:'peer',at:Date.now()}
   })
 }
 export function companion({viewer,receive,toast,isLive}){
   let pc,channel,timeout,ids=new Map(),seq=0,output='',pending=false,lastFrame=''
+  let latest=[],pauseTimer,pausedUntil=0,canPause=false,queued=false
   const badge=document.createElement('button')
   badge.className='paired';badge.hidden=true
   document.body.append(badge)
   const connected=()=>channel?.readyState==='open'
   const status=msg=>{if($('pairStatus'))$('pairStatus').textContent=msg}
+  function label(paused){
+    const text=paused?t('正在重连 · 断开','Reconnecting · Disconnect'):
+      viewer?t('已配对 · 断开','Paired · Disconnect'):t('共享中 · 停止','Sharing · Stop')
+    if(badge.textContent!==text)badge.textContent=text
+  }
   function disconnect(){
     const last=pc,was=connected()||!badge.hidden
     pc=channel=null;output='';pending=false;badge.hidden=true
     clearTimeout(timeout);ids.clear();seq=0
+    clearTimeout(pauseTimer);pausedUntil=0;canPause=queued=false;lastFrame=''
     last?.close()
     if(was&&viewer)receive(null)
     if(was)toast(t('设备连接已断开','Device disconnected'))
+  }
+  function frame(){
+    if(pausedUntil)return canPause?'null':'[]'
+    const keep=new Set(latest.map(([key])=>key))
+    for(const key of ids.keys())if(!keep.has(key))ids.delete(key)
+    // Stable order avoids resending identical states on timestamp-only updates.
+    return JSON.stringify(latest.map(([key,provider,state])=>{
+      if(!ids.has(key))ids.set(key,++seq)
+      return [ids.get(key),provider,state]
+    }).sort((a,b)=>a[0]-b[0]))
+  }
+  function flush(){
+    // Frames are complete snapshots. During backpressure keep only the newest
+    // one, then flush it even if no further events arrive from the source.
+    if(viewer||!connected())return
+    queued=channel.bufferedAmount>0
+    if(queued)return
+    const next=frame()
+    if(next===lastFrame)return
+    try{channel.send(next);lastFrame=next}catch{disconnect()}
   }
   function link(dataChannel,owner){
     if(pc!==owner||channel||dataChannel.label!=='lumapier'){dataChannel.close();return}
@@ -46,16 +78,23 @@ export function companion({viewer,receive,toast,isLive}){
     dataChannel.onopen=()=>{
       if(pc!==owner)return
       clearTimeout(timeout);output='';pending=false
-      badge.textContent=viewer?t('已配对 · 断开','Paired · Disconnect'):t('共享中 · 停止','Sharing · Stop')
+      label(false)
       badge.hidden=false
       if($('pairStatus'))$('dialog').close()
-      if(!viewer)dataChannel.send(lastFrame||'[]')
+      flush()
     }
+    dataChannel.bufferedAmountLowThreshold=0
+    dataChannel.onbufferedamountlow=()=>{if(pc===owner&&queued)flush()}
     dataChannel.onclose=()=>{if(pc===owner)disconnect()}
     dataChannel.onmessage=e=>{
       if(pc!==owner)return
       if(!viewer){disconnect();return}
-      try{receive(readFrame(e.data))}catch{disconnect()}
+      try{
+        const paused=e.data==='null'
+        label(paused)
+        if(paused)receive(null,true)
+        else receive(readFrame(e.data))
+      }catch{disconnect()}
     }
   }
   async function begin(){
@@ -90,7 +129,7 @@ export function companion({viewer,receive,toast,isLive}){
     $('close').setAttribute('aria-label',t('关闭','Close'))
     $('close').onclick=()=>dialog.close()
     if(!dialog.open)dialog.showModal()
-    if(!viewer&&!isLive()){
+    if(!viewer&&!isLive()&&!connected()){
       status(t('请先切换到实时模式并连接本机服务。','Switch to Live mode and connect the local service first.'))
       return
     }
@@ -131,7 +170,8 @@ export function companion({viewer,receive,toast,isLive}){
       status(t('正在准备连接…','Preparing connection…'))
       try {
         if(output&&!viewer){
-          const answer=decode($('pairInput').value,'answer')
+          const {pause,...answer}=decode($('pairInput').value,'answer')
+          canPause=pause
           pending=true
           await pc.setRemoteDescription(answer)
         }else await begin()
@@ -145,19 +185,26 @@ export function companion({viewer,receive,toast,isLive}){
   badge.onclick=()=>disconnect()
   window.addEventListener('pagehide',disconnect)
   document.addEventListener('click',e=>{if(e.target.id==='pairDevice')open()})
-  return {open,connected,disconnect,send(agents){
-    if(viewer)return
-    const active=agents.slice(0,40)
-    const keep=new Set(active.map(keyOf))
-    for(const key of ids.keys())if(!keep.has(key))ids.delete(key)
-    const frame=JSON.stringify(active.map(row=>{
-      const k=keyOf(row)
-      if(!ids.has(k))ids.set(k,++seq)
-      return [ids.get(k),row.provider,row.state]
-    }))
-    if(frame!==lastFrame&&connected()){
-      try{channel.send(frame)}catch{disconnect()}
+  function pause(){
+    if(viewer||pausedUntil)return
+    latest=[]
+    if(!connected()){
+      disconnect()
+      if($('dialog').open&&$('pairStatus'))open()
+      return
     }
-    lastFrame=frame
-  }}
+    pausedUntil=Date.now()+15000
+    pauseTimer=setTimeout(disconnect,15000)
+    label(true)
+    flush()
+  }
+  function send(agents){
+    if(viewer)return
+    // A sleeping browser can deliver the snapshot before an overdue timer.
+    if(pausedUntil&&Date.now()>=pausedUntil)disconnect()
+    if(pausedUntil){clearTimeout(pauseTimer);pausedUntil=0;label(false)}
+    latest=agents.slice(0,40).map(row=>[keyOf(row),row.provider,row.state])
+    flush()
+  }
+  return {open,connected,disconnect,send,pause}
 }

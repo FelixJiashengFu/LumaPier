@@ -84,14 +84,20 @@ function heading(title,html){
 }
 export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,info,toast,desktop}){
   $('dialog').addEventListener('click',e=>{if(e.target===$('dialog'))$('dialog').close()})
+  let syncPanel
   function profile(row){
     const p=row.provider
     let kind=prefs.pals[p]?.kind??row.kind
     heading(row.name,'<div class="row" id="who"></div><p id="detail"></p><label>显示昵称<input id="alias" class="field" maxlength="18" autocomplete="off"></label><h3>角色</h3><div class="avatars" id="avatars"></div><p class="hint" id="caption"></p><div class="pair"><button class="soft" id="restore">恢复默认</button><button class="gold" id="apply">保存</button></div>')
+    const target=$('who')
+    let last
     function read(){
       const live=info().rows.find(r=>keyOf(r)===keyOf(row))
-      if(!$('who'))return
-      $('who').replaceChildren(portrait(kind))
+      if($('who')!==target)return
+      const signature=JSON.stringify([live?.at,live?.state,live?.detail,live?.source,kind,language])
+      if(last===signature)return
+      last=signature
+      target.replaceChildren(portrait(kind))
       if(live){
         const text=document.createElement('small')
         text.textContent=sources[live.source]+' · '+when(live.at)
@@ -99,9 +105,7 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
         $('detail').textContent=live.detail?translatedDetail(live.detail):states[live.state]
       }else $('detail').textContent=t('该会话已离开工坊',"This session has left the studio.")
     }
-    read()
-    const timer=setInterval(read,1800)
-    $('dialog').addEventListener('close',()=>clearInterval(timer),{once:true})
+    syncPanel=read
     $('alias').value=prefs.pals[p]?.name||'';$('alias').placeholder=providers[p]
     $('caption').textContent=t('保存后应用于 '+providers[p]+' 的所有会话。多个角色重合时会自动分配空闲形象。','Applies to all '+providers[p]+' sessions. Extra sessions use available characters.')
     function choose(i){
@@ -121,7 +125,7 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
     const source=draft?.languageDraft?draft:prefs
     heading(t('工坊设置',"Studio settings"),'<h3>语言</h3><div class="tabs" id="language"></div><label>工坊名称<input class="field" id="rename" maxlength="18" autocomplete="off"></label><h3>海港光照</h3><div class="tabs" id="lighting"></div>'+
       '<label class="between">显示角色名牌<input id="show" type="checkbox"></label><label class="between">减少动态效果<input id="still" type="checkbox"></label>'+
-      '<p class="hint">点击小动物或下方头像可以改名、换角色。角色偏好和小记保存在'+(desktop?'这台电脑的应用数据中。':'当前浏览器。')+'</p><p class="hint" id="localInfo"></p>'+
+      '<p class="hint">点击小动物或下方头像可以改名、换角色。角色偏好和小记保存在'+(desktop?'这台电脑的应用数据中。':'当前浏览器。')+'</p><div id="syncInfo" hidden><i class="dot"></i><span></span><time></time></div><p class="hint" id="localInfo"></p>'+
       '<div class="pair">'+(document.documentElement.hasAttribute('data-preview')?'':'<button class="soft" id="pairDevice">'+t('连接另一台设备','Pair a device')+'</button>')+
       '<button class="gold" id="apply">保存设置</button></div>')
     $('rename').value=source.name;$('show').checked=source.labels;$('still').checked=source.still
@@ -135,9 +139,31 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
       settings({languageDraft:true,name:isDefault(draftName)?defaultName():draftName,theme,labels:$('show').checked,still:$('still').checked})
     })
     switchTabs($('lighting'),themes,theme,v=>theme=v)
-    const {watch,saved}=info()
-    $('localInfo').textContent=document.documentElement.hasAttribute('data-companion')?t('连接电脑后可在此查看实时状态。','Pair with your computer to see live activity.') : document.documentElement.hasAttribute('data-preview')?t('离线演示仅使用模拟任务。','Offline demo with sample tasks only.'):watch===undefined?t('本地服务暂未连接',"Local service disconnected."):(watch?t('本机日志识别已开启。',"Local session detection is on. "):t('本机日志识别已关闭。',"Local session detection is off. "))+(saved?t('最近 48 小时内的 400 条状态变更保存在本机。',"Up to 400 updates from the past 48 hours are stored locally."):t('本次活动只保留在内存中。',"This run keeps activity in memory only."))
-    if(desktop)$('localInfo').append(t('  LumaPier 桌面版 ',"  LumaPier Desktop ")+desktop.version)
+    const local=$('localInfo'),sync=$('syncInfo')
+    syncPanel=()=>{
+      if($('localInfo')!==local)return
+      const {online,watch,watching,receivedAt,saved,saveError,scanError}=info()
+      let text
+      sync.hidden=!online||document.documentElement.hasAttribute('data-preview')
+      if(document.documentElement.hasAttribute('data-companion'))text=t('连接电脑后可在此查看实时状态。','Pair with your computer to see live activity.')
+      else if(document.documentElement.hasAttribute('data-preview'))text=t('离线演示仅使用模拟任务。','Offline demo with sample tasks only.')
+      else if(!online)text=t('本地服务暂未连接。','Local service disconnected.')
+      else{
+        const method=!watch?t('本机日志识别已关闭','Local detection off'):
+          scanError?t('日志识别重试中','Retrying detection'):
+          watching?t('文件监听 + 定期检查','File notifications + polling'):
+          watching===false?t('定期检查日志','Polling local logs'):t('本机日志识别已开启','Local detection on')
+        sync.classList.toggle('warning',!!scanError)
+        sync.querySelector('span').textContent=method
+        sync.querySelector('time').textContent=t('上次同步 ','Last sync ')+when(receivedAt)
+        text=saveError?t('工作日志写入失败，正在重试。','Retrying activity save.'):
+          saved?t('本机保留最近 48 小时内的 400 条状态变更。','Up to 400 updates from the past 48 hours are stored locally.'):
+          t('本次活动只保留在内存中。','This run keeps activity in memory only.')
+      }
+      if(desktop)text+=t('  LumaPier 桌面版 ','  LumaPier Desktop ')+desktop.version
+      if(local.textContent!==text)local.textContent=text
+    }
+    syncPanel()
     $('apply').onclick=()=>{
       Object.assign(prefs,{name:$('rename').value.trim()||defaultName(),theme,labels:$('show').checked,still:$('still').checked})
       update();$('dialog').close();toast(t('已保存工坊设置',"Settings saved"))
@@ -146,7 +172,11 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
   function journal(){
     const {demo}=info()
     heading(demo?t('演示日志',"Demo activity"):t('工作日志',"Activity"),'<div class="tabs" id="days"></div><div id="summary" class="hint"></div><div id="entries" class="timeline"></div><div id="note" hidden><label>留给自己的小记<textarea class="field" maxlength="1500" placeholder="下一步要做什么？"></textarea></label><small id="noted"></small></div>')
+    const timeline=$('entries')
+    let selected,previous
     function fill(mode){
+      selected=mode
+      previous=info().history
       $('entries').hidden=mode==='notes';$('note').hidden=mode!=='notes'
       if(mode==='notes'){
         $('summary').textContent=desktop?t('仅保存在这台电脑上。',"Stored only on this computer."):t('仅在这个浏览器中保存。',"Stored only in this browser.")
@@ -172,6 +202,12 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
     }
     switchTabs($('days'),demo?{today:t('今天',"Today"),yesterday:t('昨天',"Yesterday")}:{today:t('今天',"Today"),yesterday:t('昨天',"Yesterday"),notes:t('小记',"Note")},'today',fill)
     fill('today')
+    syncPanel=()=>{
+      if($('entries')!==timeline||selected==='notes'||info().history===previous)return
+      const top=timeline.scrollTop
+      fill(selected)
+      timeline.scrollTop=top
+    }
   }
   async function connect(){
     if(document.documentElement.hasAttribute('data-preview')){
@@ -247,5 +283,5 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
       catch{$('copy').querySelector('span').textContent=t('请选中文本复制',"Select text to copy")}
     }
   }
-  return {profile,settings,journal,connect}
+  return {profile,settings,journal,connect,sync(){if($('dialog').open)syncPanel?.()}}
 }

@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createLocalScanner } from '../src/watch.mjs'
 import { launch } from '../src/server.mjs'
 import { Ledger, normalize } from '../src/ledger.mjs'
 
@@ -11,7 +12,7 @@ const sample = {provider:'codex', state:'writing', id:'private-id', source:'cli'
 const time = Date.UTC(2026, 0, 1)
 const minute = 60_000
 
-async function fixture(t, {history = false, seed} = {}) {
+async function fixture(t, {history = false, seed, createScanner} = {}) {
   const home = await mkdtemp(join(tmpdir(), 'lumapier-http-'))
   const file = join(home,'history.json')
   let app
@@ -28,7 +29,7 @@ async function fixture(t, {history = false, seed} = {}) {
     // Always generate and exercise an isolated test token, even on a configured system.
     const saved = process.env.LUMAPIER_TOKEN
     delete process.env.LUMAPIER_TOKEN
-    try { app = await launch({port:0, home, watch:false, history}) }
+    try { app = await launch({port:0, home, watch:!!createScanner, createScanner, history}) }
     finally { if (saved !== undefined) process.env.LUMAPIER_TOKEN = saved }
   }
   await start()
@@ -108,25 +109,7 @@ test('writing requires an exact bearer, bounded JSON and valid event fields', as
 
 test('SSE delivers a complete initial snapshot and subsequent updates for the same session', async t => {
   const {url,post} = await fixture(t)
-  const res = await fetch(url+'/api/stream',{signal:AbortSignal.timeout(5000)})
-  assert.equal(res.status,200)
-  assert.match(res.headers.get('content-type'),/^text\/event-stream/)
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-  let pending = ''
-  async function next() {
-    for (;;) {
-      const split = pending.indexOf('\n\n')
-      if (split === -1) {
-        const {done,value} = await reader.read()
-        assert.equal(done,false,'stream closed before update')
-        pending += value
-        continue
-      }
-      const data = pending.slice(0,split).split('\n').find(line => line.startsWith('data:'))
-      pending = pending.slice(split+2)
-      if (data) return JSON.parse(data.slice(5))
-    }
-  }
+  const {reader,next} = await stream(url)
   try {
     assert.deepEqual((await next()).agents,[])
     for (const state of ['writing','testing','done']) {
@@ -257,4 +240,146 @@ test('session and retention limits bound memory and remove old history', () => {
   assert.equal(snapshot.history.length,400)
   assert.equal(snapshot.history[0].at,time+404)
   assert.deepEqual(ledger.snapshot(time+49*60*minute),{agents:[],history:[]})
+})
+
+
+async function stream(url, suffix='') {
+  const res = await fetch(url+'/api/stream'+suffix,{signal:AbortSignal.timeout(5000)})
+  assert.equal(res.status,200)
+  assert.match(res.headers.get('content-type'),/^text\/event-stream/)
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending = ''
+  async function next() {
+    for (;;) {
+      const split = pending.indexOf('\n\n')
+      if (split === -1) {
+        const {done,value} = await reader.read()
+        assert.equal(done,false,'stream closed before update')
+        pending += value
+        continue
+      }
+      const data = pending.slice(0,split).split('\n').find(line => line.startsWith('data:'))
+      pending = pending.slice(split+2)
+      if (data) return JSON.parse(data.slice(5))
+    }
+  }
+  return {reader,next}
+}
+
+test('compact SSE omits unchanged history, resends on changes and restores it on reconnect',async t=>{
+  const {url,post,state}=await fixture(t)
+  const {reader,next}=await stream(url,'?compact=1')
+  try {
+    assert.deepEqual((await next()).history,[])
+    await post(sample)
+    assert.equal((await next()).history.length,1)
+    await post({...sample,detail:'new detail'})
+    const frame=await next()
+    assert.equal(frame.agents[0].detail,'new detail')
+    assert.equal('history' in frame,false)
+    assert.equal((await state()).history.length,1)
+    await post({...sample,state:'done'})
+    assert.equal((await next()).history.length,2)
+  } finally {await reader.cancel()}
+  const other=await stream(url,'?compact=1')
+  try {assert.deepEqual(await other.next(),await state())}
+  finally {await other.reader.cancel()}
+})
+
+test('write bursts coalesce and changes during a slow scan trigger one follow-up',async t=>{
+  let calls=0,closed=0,notify,release,started
+  const busy=new Promise(resolve=>{started=resolve})
+  const wait=new Promise(resolve=>{release=resolve})
+  const {url,stop}=await fixture(t,{createScanner({onChange}){
+    notify=onChange
+    async function read(){
+      const n=++calls
+      if(n===1)return []
+      if(n===2){started();await wait}
+      return [{...sample,at:Date.now(),state:n===2?'writing':'done'}]
+    }
+    read.close=()=>closed++
+    return read
+  }})
+  const {reader,next}=await stream(url)
+  try {
+    assert.deepEqual((await next()).agents,[])
+    for(let i=0;i<100;i++)notify()
+    await busy
+    for(let i=0;i<100;i++)notify()
+    await new Promise(resolve=>setTimeout(resolve,80))
+    assert.equal(calls,2)
+    release()
+    assert.equal((await next()).agents[0].state,'writing')
+    const terminal=await next()
+    assert.equal(terminal.agents[0].state,'done')
+    assert.equal(terminal.history.length,2)
+    assert.equal(calls,3)
+    notify()
+    await Promise.all([stop(),stop()])
+    notify()
+    assert.equal(closed,1)
+    assert.equal(calls,3)
+  } finally {release();await reader.cancel().catch(()=>{})}
+})
+
+test('scanner errors recover without a spurious state change, persistent failures expire',async t=>{
+  let notify,fail=false
+  const row={...sample,at:Date.now()}
+  const {url}=await fixture(t,{createScanner({onChange}){
+    notify=onChange
+    return async()=>{if(fail)throw Error('private path');return [row]}
+  }})
+  const {reader,next}=await stream(url)
+  try {
+    const first=await next()
+    fail=true;notify()
+    assert.deepEqual(await next(),{...first,scanError:true})
+    fail=false;notify()
+    assert.deepEqual(await next(),first)
+    fail=true;notify()
+    assert.equal((await next()).scanError,true)
+    for(let i=0;i<2;i++){
+      notify()
+      await new Promise(resolve=>setTimeout(resolve,80))
+    }
+    assert.deepEqual((await next()).agents,[])
+  } finally {await reader.cancel()}
+})
+
+test('stopping after a burst flushes the complete latest activity journal',async t=>{
+  const {post,state,stop,file}=await fixture(t,{history:true})
+  const posts=Array.from({length:40},(_,i)=>post({...sample,id:'test-'+i}))
+  for(const r of await Promise.all(posts))assert.equal(r.code,200)
+  const {history}=await state()
+  assert.equal(history.length,40)
+  await stop()
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')),history)
+})
+
+test('a local log reaches the live stream before the safety poll, without disclosing its text',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'lumapier-live-'))
+  const dir=join(home,'.claude','projects','local-project')
+  const log=join(dir,'private-session.jsonl')
+  await mkdir(dir,{recursive:true})
+  const line=type=>JSON.stringify({type,timestamp:Date.now(),message:'private-text'})+'\n'
+  const app=await launch({port:0,home,watch:true,history:false,
+    createScanner:options=>createLocalScanner({home,...options})})
+  t.after(async()=>{await app.stop();await rm(home,{recursive:true,force:true,maxRetries:3})})
+  const {reader,next}=await stream(app.url,'?compact=1')
+  try {
+    assert.equal((await next()).watching,true)
+    // Give asynchronous filesystem subscriptions time to attach on macOS.
+    await new Promise(resolve=>setTimeout(resolve,120))
+    const start=performance.now()
+    await writeFile(log,line('user'))
+    const first=await next()
+    assert.equal(first.agents[0].state,'thinking')
+    await appendFile(log,line('result'))
+    const last=await next()
+    assert.equal(last.agents[0].state,'done')
+    assert.equal(last.history.length,2)
+    assert.doesNotMatch(JSON.stringify([first,last]),/private-|local-project/)
+    assert.ok(performance.now()-start<3500,'unexpected delay before receiving the live updates')
+  } finally {await reader.cancel()}
 })

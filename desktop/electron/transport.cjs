@@ -80,15 +80,15 @@ function service({ root, runtime, port, scratch, control }, lost) {
 // Never load scripts or HTML from the listening process, even in shared mode.
 // Shared services only receive read-only requests, without cookies, proxies,
 // custom request headers, redirections, or arbitrary URLs.
-function readAPI(path, port, signal) {
+function readAPI(path, port, signal, compact) {
   return new Promise(resolve => {
     const type = path === '/api/stream' ? 'text/event-stream' : 'application/json'
     // A short, empty SSE response keeps native EventSource retries active
     // while the desktop process restarts a service that has disappeared.
     const unavailable = () => resolve(path === '/api/stream'
-      ? new Response('retry: 2500\n\n', { headers: { 'Content-Type': type } })
+      ? new Response('retry: 600\n\n', { headers: { 'Content-Type': type } })
       : new Response(null, { status: 503 }))
-    const req = get({ host: '127.0.0.1', port, path, agent: false, signal }, res => {
+    const req = get({ host: '127.0.0.1', port, path: compact ? path + '?compact=1' : path, agent: false, signal }, res => {
       if (res.statusCode !== 200 || res.headers['content-type']?.split(';')[0] !== type) {
         res.destroy()
         unavailable()
@@ -159,7 +159,7 @@ function confine(session, config) {
     if (!permitRequest(request)) return new Response(null, { status: 403 })
     if (request.method === 'POST') return workersAPI(request, config)
     const path = new URL(request.url).pathname
-    if (['/api/stream', '/api/local', '/api/state'].includes(path)) return readAPI(path, port, request.signal)
+    if (['/api/stream', '/api/local', '/api/state'].includes(path)) return readAPI(path, port, request.signal, request.url === origin + '/api/stream?compact=1')
     const file = path === '/' ? 'index.html' : path.slice(1)
     if (/^[a-z][a-z0-9-]*\.(?:js|css|svg|html)$/.test(file)) {
       try {

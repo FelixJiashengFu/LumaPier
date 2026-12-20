@@ -4,13 +4,15 @@
 
 ## 第一次使用
 
-使用 1.3.0 桌面构建，或在仓库根目录用 Node.js 24 和 Deno 2.9.9 运行 `npm start`。已有 1.2.0 实例时，请先退出旧版，避免新窗口以只读方式连接旧服务。用命令行单独启动 `npm run serve` 时，请打开终端显示的私有链接。仅输入端口地址可以查看工坊，无法控制调度。
+使用 1.3.0 或更新的桌面构建，或在仓库根目录用 Node.js 24 和 Deno 2.9.9 运行 `npm start`。已有 1.2.0 实例时，请先退出旧版，避免新窗口以只读方式连接旧服务。用命令行单独启动 `npm run serve` 时，请打开终端显示的私有链接。仅输入端口地址可以查看工坊，无法控制调度。
 
 1. 进入 **实时 → 调度台 → 编排任务**。选择默认的并行体检。项目路径可留空。按 **预演计划**，确认第一层有 `structure` 和 `coverage`，第二层的 `summary` 依赖两份报告。预演无需模型、账号或 Git 仓库。
 2. 需要执行时，填写可信 Git 项目的绝对路径。项目需要至少一个提交，建议使用 Git 2.38 或更新版本。在 **全部工具 → 本机引擎** 里执行 `engines` 即可查看安装情况。请另行完成各 CLI 的登录。模型可留空以使用引擎默认值。
 3. 逐项修改任务说明、上游依赖和文件范围。默认模板从 HEAD 开始，不包含未提交改动。选择工作副本会包含未提交改动。自定义 JSON 支持导入完整派工参数，保留引擎限额、重试策略所需的配置和远程选项。文本草稿仅在当前页面存活，需要长期保留时复制 JSON。
 4. 重新预演，核对涉及的文件、风险和复核要求。确认派工后，工人会在独立的 Git 工作树里执行任务。关闭调度台可以看到小动物上工。点头像，再点 **在调度台查看任务** 查看实际进度。
 5. 在 **运行与复核** 中查看用量、报告、补丁、越界文件数和检查结果。需要返工时，写下具体反馈。连续相同失败可用高级参数中的 `recovery.evidence` 和 `recovery.change` 说明新证据与调整。未上报的用量不会被当作零费用。
+
+1.4.0 的本机调度引擎在状态变化时通知工坊。舞台只接收匿名状态，调度台再通过授权接口获取任务详情。独立 Hub 仍定期查询。切回窗口时会刷新进度，任务本身不会因重连而重发。
 
 ## 从补丁到写回
 
@@ -45,7 +47,9 @@
 
 ## Workers in LumaPier
 
-Use a 1.3.0 desktop build or run `npm start` with Node.js 24 and Deno 2.9.9. Quit older instances first. For `npm run serve`, use the private control link from the terminal. A window sharing another instance's port is a monitor. Keep the launch URL and workbench links private.
+From 1.4.0, the local engine signals changes to the studio over private stdio. The stage receives only anonymous states. The authorized board refreshes details on stage changes and when the window becomes visible. A shared Hub still uses polling. Reconnects retry reads only.
+
+Use a 1.3.0 or newer desktop build or run `npm start` with Node.js 24 and Deno 2.9.9. Quit older instances first. For `npm run serve`, use the private control link from the terminal. A window sharing another instance's port is a monitor. Keep the launch URL and workbench links private.
 
 1. Choose **Live → Workers → Plan → Preview plan**. Leave the repository blank. The offline example starts two investigations together and waits for both before summarizing. No CLI sign-in or provider call is needed.
 2. For real work choose a trusted Git project with a commit, use Git 2.38+ and sign in to the desired CLIs. Check availability with **All tools → engines**. Set task prompts, engines, optional models, dependencies, file scopes and limits. The starter uses HEAD and requests a sandbox. Working copy mode includes uncommitted edits. Copy the editable JSON to keep a draft across reloads.
