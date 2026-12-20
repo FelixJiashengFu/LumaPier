@@ -1,4 +1,4 @@
-# Build with 64-bit PowerShell on Windows 10/11. The only compiler needed is in .NET Framework.
+# Build with 64-bit PowerShell. ARM64 also requires the Roslyn compiler from a .NET SDK.
 [CmdletBinding()]
 param(
     [string]$BuildDir = (Join-Path $PSScriptRoot 'build'),
@@ -41,14 +41,23 @@ $sdk=Join-Path $stage 'sdk'
 $core=Join-Path $sdk 'lib\net462\Microsoft.Web.WebView2.Core.dll'
 $forms=Join-Path $sdk 'lib\net462\Microsoft.Web.WebView2.WinForms.dll'
 $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$target=if ($Arch -eq 'arm64') { 'anycpu' } else { 'x64' }
+$target=$Arch
+$compilerOptions=@()
 $appManifest=Join-Path $PSScriptRoot 'app.manifest'
 if ($Arch -eq 'arm64') {
+    # The inbox framework compiler only supports AnyCPU, which can run under
+    # emulation on Arm and fail to load the native ARM64 WebView2 loader.
+    $last = dotnet --list-sdks | Select-Object -Last 1
+    if ($last -notmatch '^(\S+) \[(.*)\]$') { throw 'A .NET SDK is required to compile Windows ARM64.' }
+    $roslyn=Join-Path $Matches[2] "$($Matches[1])\Roslyn\bincore\csc.dll"
+    $fw=Split-Path -Parent $compiler
+    $compiler=(Get-Command dotnet.exe).Source
+    $compilerOptions=@($roslyn,'/noconfig','/nostdlib+',"/lib:$fw",'/r:mscorlib.dll','/r:System.dll','/r:System.Xml.dll','/r:System.Data.dll')
     $xml=[IO.File]::ReadAllText($appManifest).Replace('processorArchitecture="amd64"','processorArchitecture="arm64"')
     $appManifest=Join-Path $stage 'app.manifest'
     [IO.File]::WriteAllText($appManifest,$xml,[Text.UTF8Encoding]::new($false))
 }
-$flags=@('/nologo',"/platform:$target",'/optimize+','/debug-','/codepage:65001','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Core.dll')
+$flags=$compilerOptions+@('/nologo',"/platform:$target",'/optimize+','/debug-','/codepage:65001','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Core.dll')
 $shell=Join-Path $stage 'LumaPier.Windows.dll'
 & $compiler @flags /target:library /r:System.Web.Extensions.dll "/r:$core" "/r:$forms" "/out:$shell" "$PSScriptRoot\Studio.cs" "$PSScriptRoot\SelfCheck.cs"
 if ($LASTEXITCODE) {throw 'Window build failed'}
@@ -89,6 +98,13 @@ try {
 $exe=Join-Path $stage 'LumaPier.exe'
 & $compiler @flags /target:winexe /r:System.IO.Compression.dll "/win32manifest:$appManifest" "/win32icon:$PSScriptRoot\app.ico" "/resource:$archive,studio.zip" "/resource:$list,studio.files" "/out:$exe" "$PSScriptRoot\Bootstrap.cs"
 if ($LASTEXITCODE) {throw 'Executable build failed'}
+$pe=[IO.BinaryReader]::new([IO.File]::OpenRead($exe))
+try {
+    $pe.BaseStream.Position=60
+    $pe.BaseStream.Position=$pe.ReadInt32()+4
+    $machine=$pe.ReadUInt16()
+    if(($Arch -eq 'arm64' -and $machine -ne 0xAA64) -or ($Arch -eq 'x64' -and $machine -ne 0x8664)) { throw 'Unexpected PE target' }
+} finally { $pe.Dispose() }
 [IO.File]::Copy($exe,$Output,$false)
 Get-Item -LiteralPath $Output | Select-Object Name,Length,FullName
 Get-FileHash -LiteralPath $Output -Algorithm SHA256

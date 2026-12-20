@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -41,6 +42,7 @@ namespace LumaPier {
         ToolStripMenuItem miniItem,fullItem;
         Process service;
         bool closed,ready,owned,mini,full,wasMax,recovering;
+        bool english=CultureInfo.CurrentUICulture.TwoLetterISOLanguageName!="zh";
         Rectangle saved;
         string pendingAction;
         Image beacon;
@@ -55,11 +57,11 @@ namespace LumaPier {
             this.root=root;this.home=home;this.signal=signal;this.qa=qa;
             runtime=Path.Combine(root,"node.exe");
             port=qa==null?Int32.Parse(Environment.GetEnvironmentVariable("LUMAPIER_PORT")??"47631"):FreePort();
-            if(port<1||port>65535)throw new InvalidOperationException("本机端口设置无效。");
+            if(port<1||port>65535)throw new InvalidOperationException(L("本机端口设置无效。","The local port setting is invalid."));
             origin="http://127.0.0.1:"+port;
             showDemo=qa==null&&args.Contains("--demo");
             startMini=qa==null&&args.Contains("--mini");
-            Text="LumaPier  ·  灯岬工坊";
+            Text=L("LumaPier · 灯岬工坊","LumaPier");
             Icon=new Icon(Path.Combine(root,"app.ico"),48,48);
             small=new Icon(Path.Combine(root,"app.ico"),20,20);
             BackColor=ink;
@@ -80,7 +82,7 @@ namespace LumaPier {
             splash.Dock=DockStyle.Fill;splash.BackColor=ink;splash.ForeColor=Color.FromArgb(255,220,159);
             splash.Font=new Font("Microsoft YaHei UI",13,FontStyle.Bold);
             splash.TextAlign=ContentAlignment.MiddleCenter;
-            splash.Text="\n\n\n\n正在打开灯岬工坊…";
+            splash.Text="\n\n\n\n"+L("正在打开灯岬工坊…","Opening LumaPier…");
             beacon=Icon.ToBitmap();
             splash.Paint+=(s,e)=>{e.Graphics.DrawImage(beacon,(splash.Width-48)/2,splash.Height/2-42,48,48);};
             Controls.Add(splash);splash.BringToFront();
@@ -94,29 +96,50 @@ namespace LumaPier {
             heartbeat.Tick+=CheckService;
         }
         int Px(int n){return (int)Math.Round(scale*n);}
-        void BuildTray(){
-            tray.Icon=small;tray.Text="LumaPier · 灯岬工坊";
-            tray.MouseDoubleClick+=(s,e)=>Reveal();
-            menu.Items.Add("显示工坊",null,(s,e)=>Reveal());
-            miniItem=new ToolStripMenuItem("置顶小窗",null,(s,e)=>{Reveal();ChangeMode(mini?"normal":"mini");});
-            fullItem=new ToolStripMenuItem("全屏",null,(s,e)=>{Reveal();ChangeMode(full?"normal":"full");});
-            menu.Items.Add(miniItem);menu.Items.Add(fullItem);
-            menu.Items.Add("隐藏到托盘",null,(s,e)=>Hide());
-            menu.Items.Add(new ToolStripSeparator());
-            foreach(var item in new[]{"实时状态|mode:live","演示模式|mode:demo","工作日志|open:journal","接入助手|open:connect","工坊设置|open:settings"}){
-                var pair=item.Split('|');
-                menu.Items.Add(pair[0],null,(s,e)=>{Reveal();ChangeMode("normal");Send(pair[1]);});
+        string L(string zh,string en){return english?en:zh;}
+        ToolStripMenuItem AddItem(string zh,string en,EventHandler click){
+            var item=new ToolStripMenuItem(L(zh,en),null,click){Tag=new[]{zh,en}};
+            menu.Items.Add(item);
+            return item;
+        }
+        void SetLanguage(bool useEnglish){
+            if(closed||english==useEnglish)return;
+            english=useEnglish;
+            Text=L("LumaPier · 灯岬工坊","LumaPier");
+            splash.Text="\n\n\n\n"+L("正在打开灯岬工坊…","Opening LumaPier…");
+            tray.Text=Text;
+            foreach(var item in menu.Items.OfType<ToolStripMenuItem>()){
+                var labels=(string[])item.Tag;
+                item.Text=L(labels[0],labels[1]);
             }
+        }
+        void AddAction(string zh,string en,string action){
+            AddItem(zh,en,(s,e)=>{Reveal();ChangeMode("normal");Send(action);});
+        }
+        void BuildTray(){
+            tray.Icon=small;tray.Text=Text;
+            tray.MouseDoubleClick+=(s,e)=>Reveal();
+            AddItem("显示工坊","Show LumaPier",(s,e)=>Reveal());
+            miniItem=AddItem("置顶小窗","Always-on-top mini window",(s,e)=>{Reveal();ChangeMode(mini?"normal":"mini");});
+            fullItem=AddItem("全屏","Full screen",(s,e)=>{Reveal();ChangeMode(full?"normal":"full");});
+            AddItem("隐藏到托盘","Hide to tray",(s,e)=>Hide());
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于灯岬工坊",null,(s,e)=>{
+            AddAction("实时状态","Live activity","mode:live");
+            AddAction("演示模式","Demo mode","mode:demo");
+            AddAction("工作日志","Activity log","open:journal");
+            AddAction("接入助手","Connect an assistant","open:connect");
+            AddAction("工坊设置","Studio settings","open:settings");
+            menu.Items.Add(new ToolStripSeparator());
+            AddItem("关于灯岬工坊","About LumaPier",(s,e)=>{
                 Reveal();
-                var info="LumaPier  1.2.0    ·    Windows x64\n\n"+
-                    (owned?"本机服务由本窗口启动，退出时自动关闭。":"正在共享已运行的工坊服务，退出时保留该服务。")+
-                    "\n"+origin+"\n\n查看使用说明和组件许可？";
-                if(MessageBox.Show(this,info,"灯岬工坊",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)
+                var info="LumaPier  1.2.0    ·    Windows\n\n"+
+                    (owned?L("本机服务由本窗口启动，退出时自动关闭。","The local service will stop when you quit LumaPier."):
+                        L("正在共享已运行的工坊服务，退出时保留该服务。","The shared service will keep running when you quit LumaPier."))+
+                    "\n"+origin+"\n\n"+L("查看使用说明和组件许可？","Open the guides and component licenses?");
+                if(MessageBox.Show(this,info,L("关于灯岬工坊","About LumaPier"),MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)
                     Process.Start(new ProcessStartInfo(Path.Combine(root,"docs")){UseShellExecute=true});
             });
-            menu.Items.Add("退出",null,(s,e)=>Close());
+            AddItem("退出","Quit LumaPier",(s,e)=>Close());
             tray.ContextMenuStrip=menu;tray.Visible=true;
         }
         void Reveal(){
@@ -185,13 +208,14 @@ namespace LumaPier {
             child.Start();service=child;
             child.BeginErrorReadLine();
             var line=child.StandardOutput.ReadLineAsync();
-            if(await Task.WhenAny(line,Task.Delay(15000))!=line)throw new TimeoutException("工坊启动超时，请重新打开。");
+            if(await Task.WhenAny(line,Task.Delay(15000))!=line)throw new TimeoutException(L("工坊启动超时，请重新打开。","Startup timed out. Please reopen LumaPier."));
             var status=await line;
             if(closed)return;
             owned=status=="READY owned "+port;
             if(!owned&&(qa!=null||status!="READY shared "+port)){
-                if(status=="ERROR port")throw new IOException("端口 "+port+" 已被其他程序使用。请关闭冲突的程序，或指定 LUMAPIER_PORT。");
-                throw new IOException("无法启动本机服务，请检查本地数据目录的访问权限。");
+                if(status=="ERROR port")throw new IOException(L("端口 "+port+" 已被其他程序使用。请关闭冲突的程序，或指定 LUMAPIER_PORT。",
+                    "Port "+port+" is already in use. Close the other program or change LUMAPIER_PORT."));
+                throw new IOException(L("无法启动本机服务，请检查本地数据目录的访问权限。","Unable to start the local service. Check the permissions on your data folder."));
             }
         }
         void StopService(){
@@ -261,17 +285,17 @@ namespace LumaPier {
                     File.WriteAllBytes(Path.Combine(qa,"photo.png"),bytes);
                     return;
                 }
-                using(var dialog=new SaveFileDialog {Filter="PNG 图片|*.png",DefaultExt="png",AddExtension=true,
+                using(var dialog=new SaveFileDialog {Title=L("保存场景","Save scene"),Filter=L("PNG 图片|*.png","PNG image|*.png"),DefaultExt="png",AddExtension=true,
                         OverwritePrompt=true,RestoreDirectory=true,FileName="LumaPier-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".png"}){
                     if(dialog.ShowDialog(this)!=DialogResult.OK)return;
                     if(!String.Equals(Path.GetExtension(dialog.FileName),".png",StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("请保存为 .png 文件。");
+                        throw new IOException(L("请保存为 .png 文件。","Please save the image as a .png file."));
                     File.WriteAllBytes(dialog.FileName,bytes);
                     Send("photo:saved");
                 }
             }catch(Exception ex){
                 if(qa!=null)Fail(ex);
-                else if(!closed)MessageBox.Show(this,ex.Message,"保存场景",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                else if(!closed)MessageBox.Show(this,ex.Message,L("保存场景","Save scene"),MessageBoxButtons.OK,MessageBoxIcon.Warning);
             }finally{saving=false;}
         }
         async void Start(object sender,EventArgs e) {
@@ -306,22 +330,32 @@ namespace LumaPier {
                     if(command=="toggleMini")ChangeMode(mini?"normal":"mini");
                     if(command=="toggleFull")ChangeMode(full?"normal":"full");
                     if(command=="savePhoto")SavePhoto();
+                    if(command=="lang:zh")SetLanguage(false);
+                    if(command=="lang:en")SetLanguage(true);
                 };
                 var json=new JavaScriptSerializer().Serialize(new {root=root,runtime=runtime,version="1.2.0"});
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("if(window.top===window && location.origin==='"+origin+"')Object.defineProperty(window,'__LumaPierDesktop',{value:Object.freeze("+json+")});");
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "if(window.top===window && location.origin==='"+origin+"'){"+
+                    "Object.defineProperty(window,'__LumaPierDesktop',{value:Object.freeze("+json+")});"+
+                    "document.addEventListener('DOMContentLoaded',()=>{"+
+                    "const root=document.documentElement;const sync=()=>{"+
+                    "const lang=root.lang.toLowerCase().split('-')[0];"+
+                    "if(lang==='zh'||lang==='en')window.chrome.webview.postMessage('lang:'+lang);};"+
+                    "new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['lang']});sync();"+
+                    "},{once:true});}");
                 await start;
                 if(closed)return;
                 core.NavigationCompleted+=Loaded;
                 core.Navigate(origin+(showDemo?"/?demo=1":"/"));
                 heartbeat.Start();
             }catch(WebView2RuntimeNotFoundException){
-                Fail(new Exception("需要 Microsoft Edge WebView2 Runtime。请安装后重新打开。\nhttps://developer.microsoft.com/microsoft-edge/webview2/"));
+                Fail(new Exception(L("需要 Microsoft Edge WebView2 Runtime。请安装后重新打开。","Please install the Microsoft Edge WebView2 Runtime and reopen LumaPier.")+"\nhttps://developer.microsoft.com/microsoft-edge/webview2/"));
             }catch(Exception ex){Fail(ex);}
         }
         async void Loaded(object sender,CoreWebView2NavigationCompletedEventArgs e) {
             if(closed)return;
             try{
-                if(!e.IsSuccess)throw new IOException("本机界面加载失败。"+e.WebErrorStatus);
+                if(!e.IsSuccess)throw new IOException(L("本机界面加载失败。","Unable to load the studio. ")+e.WebErrorStatus);
                 await WaitFor("document.body.classList.contains('desktop') && document.querySelector('#live.ok')!==null");
                 if(closed)return;
                 ready=true;splash.Hide();web.Focus();
@@ -335,7 +369,7 @@ namespace LumaPier {
                 if(await web.CoreWebView2.ExecuteScriptAsync("Boolean("+js+")")=="true")return;
                 await Task.Delay(95);
             }
-            if(!closed)throw new TimeoutException(qa==null?"窗口未能连接本机工坊。请重新打开应用。":"Timed out: "+js);
+            if(!closed)throw new TimeoutException(qa==null?L("窗口未能连接本机工坊。请重新打开应用。","Could not connect to the local service. Please reopen LumaPier."):"Timed out: "+js);
         }
         void Fail(Exception ex) {
             if(closed||Result!=0)return;
