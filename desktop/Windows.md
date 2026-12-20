@@ -1,6 +1,6 @@
 # LumaPier · 灯岬工坊 1.2.0
 
-双击 **LumaPier.exe**。首次启动会校验并展开内置组件，无需安装 Node.js、管理员权限或登录工坊。适用于 Windows x64，使用系统的 .NET Framework 4.8 和 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。如果启动时提示缺少 WebView2，请先从微软安装 Evergreen Runtime。
+双击 **LumaPier.exe**。首次启动会校验并展开内置组件，无需安装 Node.js、管理员权限或登录工坊。Windows x64 使用 .NET Framework 4.8，Windows ARM64 使用 .NET Framework 4.8.1。两个版本都需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。如果启动时提示缺少 WebView2，请先从微软安装 Evergreen Runtime。
 
 - 启动后默认显示真实会话。点“演示”查看五个模拟任务，“实时”切回本机。点击“接入助手”可以获得适用于本次安装的 PowerShell 命令。它们会包含本机路径，请勿公开。
 - 画面右上角可开关海浪声、保存 PNG、切换置顶小窗和全屏。按 Esc 或点击恢复图标回到普通窗口。

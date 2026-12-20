@@ -2,17 +2,19 @@
 [CmdletBinding()]
 param(
     [string]$BuildDir = (Join-Path $PSScriptRoot 'build'),
+    [ValidateSet('x64','arm64')][string]$Arch = 'x64',
     [string]$NodeExe,
     [string]$Output
 )
 $ErrorActionPreference='Stop'
 $BuildDir=[IO.Path]::GetFullPath($BuildDir)
 $nodeHash='48D1892809AC34D21AED7B21B3FBF6D6A4273B34A6637215E02F2D8FCEFCB38E'
+if ($Arch -eq 'arm64') { $nodeHash='D195496FD982B3EB399836039A4E94A110C887AA500D33AC3E4C0A4F347DE096' }
 if (!$NodeExe) {
     $existing=Get-Command node.exe -ErrorAction SilentlyContinue
     if ($existing -and (Get-FileHash -LiteralPath $existing.Source -Algorithm SHA256).Hash -eq $nodeHash) {
         $NodeExe=$existing.Source
-    } else { $NodeExe=Join-Path $BuildDir 'node.exe' }
+    } else { $NodeExe=Join-Path $BuildDir "node-$Arch.exe" }
 } else { $NodeExe=(Resolve-Path -LiteralPath $NodeExe -ErrorAction Stop).Path }
 $project=Split-Path -Parent $PSScriptRoot
 if (!$Output) { $Output=Join-Path $BuildDir 'LumaPier.exe' }
@@ -32,14 +34,21 @@ function Get-LumaPierDependency([string]$Url,[string]$Path,[string]$Digest){
 }
 Get-LumaPierDependency "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" $webview 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B'
 Get-LumaPierDependency 'https://raw.githubusercontent.com/nodejs/node/v24.24.0/LICENSE' $nodeLicense '0D3371E921EA91519C5FB046F169EB2FB3AC3A9CEE53D06A7E87604425DC491B'
-Get-LumaPierDependency 'https://nodejs.org/dist/v24.24.0/win-x64/node.exe' $NodeExe $nodeHash
+Get-LumaPierDependency "https://nodejs.org/dist/v24.24.0/win-$Arch/node.exe" $NodeExe $nodeHash
 $stage=Join-Path $BuildDir ('stage-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 $sdk=Join-Path $stage 'sdk'
 [IO.Compression.ZipFile]::ExtractToDirectory($webview,$sdk)
 $core=Join-Path $sdk 'lib\net462\Microsoft.Web.WebView2.Core.dll'
 $forms=Join-Path $sdk 'lib\net462\Microsoft.Web.WebView2.WinForms.dll'
 $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$flags=@('/nologo','/platform:x64','/optimize+','/debug-','/codepage:65001','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Core.dll')
+$target=if ($Arch -eq 'arm64') { 'anycpu' } else { 'x64' }
+$appManifest=Join-Path $PSScriptRoot 'app.manifest'
+if ($Arch -eq 'arm64') {
+    $xml=[IO.File]::ReadAllText($appManifest).Replace('processorArchitecture="amd64"','processorArchitecture="arm64"')
+    $appManifest=Join-Path $stage 'app.manifest'
+    [IO.File]::WriteAllText($appManifest,$xml,[Text.UTF8Encoding]::new($false))
+}
+$flags=@('/nologo',"/platform:$target",'/optimize+','/debug-','/codepage:65001','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Core.dll')
 $shell=Join-Path $stage 'LumaPier.Windows.dll'
 & $compiler @flags /target:library /r:System.Web.Extensions.dll "/r:$core" "/r:$forms" "/out:$shell" "$PSScriptRoot\Studio.cs" "$PSScriptRoot\SelfCheck.cs"
 if ($LASTEXITCODE) {throw 'Window build failed'}
@@ -49,7 +58,7 @@ $files=[ordered]@{
     'LumaPier.Windows.dll'=$shell
     'Microsoft.Web.WebView2.Core.dll'=$core
     'Microsoft.Web.WebView2.WinForms.dll'=$forms
-    'WebView2Loader.dll'=Join-Path $sdk 'runtimes\win-x64\native\WebView2Loader.dll'
+    'WebView2Loader.dll'=Join-Path $sdk "runtimes\win-$Arch\native\WebView2Loader.dll"
     'docs/WebView2-LICENSE.txt'=Join-Path $sdk 'LICENSE.txt'
     'docs/WebView2-NOTICE.txt'=Join-Path $sdk 'NOTICE.txt'
     'docs/Node-LICENSE.txt'=$nodeLicense
@@ -78,7 +87,7 @@ try {
 } finally { $zip.Dispose() }
 [IO.File]::WriteAllLines($list,$manifest,[Text.UTF8Encoding]::new($false))
 $exe=Join-Path $stage 'LumaPier.exe'
-& $compiler @flags /target:winexe /r:System.IO.Compression.dll "/win32manifest:$PSScriptRoot\app.manifest" "/win32icon:$PSScriptRoot\app.ico" "/resource:$archive,studio.zip" "/resource:$list,studio.files" "/out:$exe" "$PSScriptRoot\Bootstrap.cs"
+& $compiler @flags /target:winexe /r:System.IO.Compression.dll "/win32manifest:$appManifest" "/win32icon:$PSScriptRoot\app.ico" "/resource:$archive,studio.zip" "/resource:$list,studio.files" "/out:$exe" "$PSScriptRoot\Bootstrap.cs"
 if ($LASTEXITCODE) {throw 'Executable build failed'}
 [IO.File]::Copy($exe,$Output,$false)
 Get-Item -LiteralPath $Output | Select-Object Name,Length,FullName

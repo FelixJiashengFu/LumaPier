@@ -18,7 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: Windows-x64, runner: windows-2025 }
+          - { target: Windows-x64, runner: windows-2025, arch: x64 }
+          - { target: Windows-arm64, runner: windows-11-arm, arch: arm64 }
           - { target: macOS-arm64, runner: macos-15 }
           - { target: macOS-x64, runner: macos-15-intel }
           - { target: Linux-x64, runner: ubuntu-24.04 }
@@ -37,8 +38,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          ./desktop/build.ps1 -BuildDir "$env:RUNNER_TEMP/lumapier" -Output dist/LumaPier-Windows-x64.exe
-          $app=Start-Process -FilePath (Resolve-Path dist/LumaPier-Windows-x64.exe) -WorkingDirectory $env:RUNNER_TEMP -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
+          $binary='dist/LumaPier-${{ matrix.target }}.exe'
+          ./desktop/build.ps1 -Arch '${{ matrix.arch }}' -BuildDir "$env:RUNNER_TEMP/lumapier" -Output $binary
+          $app=Start-Process -FilePath (Resolve-Path $binary) -WorkingDirectory $env:RUNNER_TEMP -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
           if (!$app.WaitForExit(85000) -or $app.ExitCode -ne 0) {
             Get-ChildItem "$env:RUNNER_TEMP/LumaPier-check-*/error.txt" | Get-Content
             throw 'WebView2 smoke test failed'
@@ -81,7 +83,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          for file in LumaPier-Windows-x64.exe LumaPier-macOS-{arm64,x64}.zip LumaPier-Linux-{x64,arm64}.{tar.gz,deb} LumaPier-Preview.html; do
+          for file in LumaPier-Windows-{arm64,x64}.exe LumaPier-macOS-{arm64,x64}.zip LumaPier-Linux-{x64,arm64}.{tar.gz,deb} LumaPier-Preview.html; do
             test -s "$file"
           done
           sha256sum LumaPier-* > SHA256SUMS.txt
