@@ -1,0 +1,88 @@
+name: Desktop
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/media/**', 'docs/*.png']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: Windows-x64, runner: windows-2025 }
+          - { target: macOS-arm64, runner: macos-15 }
+          - { target: macOS-x64, runner: macos-15-intel }
+          - { target: Linux-x64, runner: ubuntu-24.04 }
+          - { target: Linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Test runtime, desktop service and integrations
+        run: node --test
+      - name: Compile Windows host
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./desktop/build.ps1 -BuildDir "$env:RUNNER_TEMP/lumapier" -Output dist/LumaPier-Windows-x64.exe
+          $app=Start-Process -FilePath (Resolve-Path dist/LumaPier-Windows-x64.exe) -WorkingDirectory $env:RUNNER_TEMP -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
+          if (!$app.WaitForExit(85000) -or $app.ExitCode -ne 0) {
+            Get-ChildItem "$env:RUNNER_TEMP/LumaPier-check-*/error.txt" | Get-Content
+            throw 'WebView2 smoke test failed'
+          }
+          $passed=Get-ChildItem "$env:RUNNER_TEMP/LumaPier-check-*/passed.txt"
+          if (!$passed) {throw 'Missing smoke test result'}
+          $passed | Get-Content
+      - name: Prepare virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1
+      - name: Package and open the native app
+        if: runner.os != 'Windows'
+        run: python3 desktop/package_unix.py
+      - name: Include offline web app
+        if: matrix.target == 'Linux-x64'
+        run: node src/preview.mjs dist/LumaPier-Preview.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify packages and prepare a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          for file in LumaPier-Windows-x64.exe LumaPier-macOS-{arm64,x64}.zip LumaPier-Linux-{x64,arm64}.tar.gz LumaPier-Preview.html; do
+            test -s "$file"
+          done
+          sha256sum LumaPier-* > SHA256SUMS.txt
+          gh release create v1.2.0 --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LumaPier 1.2.0" --notes "Desktop and browser builds" LumaPier-* SHA256SUMS.txt

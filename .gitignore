@@ -1,0 +1,13 @@
+node_modules/
+.lumapier/
+.env*
+*.log
+.DS_Store
+Thumbs.db
+coverage/
+desktop/build/
+LumaPier-check-*/
+dist/
+__pycache__/
+*.pyc
+

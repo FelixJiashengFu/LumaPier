@@ -1,0 +1,15 @@
+{
+  "name":"lumapier",
+  "private":true,
+  "version":"1.2.0",
+  "description":"A local pixel-art studio for coding assistants",
+  "type":"module",
+  "engines":{"node":">=20"},
+  "scripts":{
+    "start":"node src/server.mjs --open",
+    "serve":"node src/server.mjs",
+    "test":"node --test",
+    "bridge":"node src/bridge.mjs",
+    "mcp":"node src/mcp.mjs"
+  }
+}

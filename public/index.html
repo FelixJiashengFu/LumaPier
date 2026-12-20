@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#13182c">
+<title>LumaPier · 灯岬工坊</title>
+<link rel="icon" href="/beacon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/studio.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<canvas id="skyline" aria-hidden="true"></canvas>
+<main>
+<header>
+  <div class="identity"><img src="/beacon.svg" alt="" width="42" height="42"><canvas id="logo" aria-label="LumaPier"></canvas><strong id="studioName">灯岬工坊</strong></div>
+  <div class="actions">
+    <div class="segments" aria-label="数据来源">
+      <button id="live" aria-pressed="true"><i class="dot"></i><span>实时</span></button>
+      <button id="demo" aria-pressed="false"><b data-icon="play"></b>演示</button>
+    </div>
+    <button id="connect" class="gold" title="接入助手" aria-label="接入助手"><b data-icon="plug"></b><span>接入助手</span></button>
+    <button id="config" class="icon" title="工坊设置" aria-label="工坊设置"><b data-icon="gear"></b></button>
+  </div>
+</header>
+<section class="console">
+  <div id="stage">
+    <canvas id="room" width="512" height="288" aria-label="海边工作室，角色会根据助手状态移动"></canvas>
+    <div id="labels"></div>
+    <div class="float" id="modeBadge" role="status"></div>
+    <button id="clock" class="float" title="切换光照" aria-label="切换光照"><b data-icon="sun"></b><time></time></button>
+    <div class="float controls">
+      <button id="sound" class="icon" aria-pressed="false" aria-label="打开海浪声" title="打开海浪声"><b data-icon="mute"></b></button>
+      <button id="photo" class="icon" aria-label="保存场景图片" title="保存场景图片"><b data-icon="camera"></b></button>
+      <button id="mini" class="icon" aria-label="桌面小窗" title="桌面小窗"><b data-icon="mini"></b></button>
+      <button id="expand" class="icon" aria-label="全屏" title="全屏"><b data-icon="expand"></b></button>
+    </div>
+    <div id="notice" role="status" hidden></div>
+  </div>
+  <div id="dock">
+    <div id="members" aria-label="最近的助手会话"></div>
+    <button id="journal"><b data-icon="book"></b><span>工作日志</span></button>
+  </div>
+</section>
+</main>
+<dialog id="dialog"><div id="sheet"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<noscript>请启用 JavaScript 来查看工坊。</noscript>
+</body>
+</html>

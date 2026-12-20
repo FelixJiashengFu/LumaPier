@@ -1,0 +1,11 @@
+{
+  "id":"./",
+  "name":"LumaPier · 灯岬工坊",
+  "short_name":"LumaPier",
+  "scope":"./",
+  "start_url":"./",
+  "display":"standalone",
+  "theme_color":"#15192e",
+  "background_color":"#15192e",
+  "icons":[{"src":"./icon.png","sizes":"1024x1024","type":"image/png","purpose":"any"}]
+}
