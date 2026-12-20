@@ -45,6 +45,7 @@ export function setLanguage(next){
   providers.other=t(originalProviders.other,'Custom agent')
   Object.assign(states,t(zhStates,enStates))
   Object.assign(sources,t(zhSources,enSources))
+  sources.peer=t('配对电脑','Paired computer')
   Object.assign(themes,t({noon:'晴昼',sunset:'暮色',night:'星夜',auto:'跟随时间'},
     {noon:'Day',sunset:'Sunset',night:'Night',auto:'Local time'}))
   const $=id=>document.getElementById(id)

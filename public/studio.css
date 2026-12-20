@@ -229,6 +229,11 @@ body.compact{align-items:center}
 .desktop.compact .tag span{border:1px solid #dbbd91b3;font-size:clamp(10px,1.8cqw,14px);gap:4px;padding:2px 5px}
 .desktop.compact .tag .dot{width:5px;height:5px}
 .desktop.compact #toast{display:none}
+.paired{position:fixed;bottom:9px;right:12px;padding:5px 13px;z-index:9;color:#a2f2d7;background:#112639;border:1px solid #528e83;border-radius:10px;font-size:12px;box-shadow:0 2px 8px #13172988}
+textarea.pairCode{min-height:56px;max-height:112px;height:64px;word-break:break-all;font:12px/1.45 Consolas,monospace}
+#pairStatus{margin:12px 0;font-size:14px}
+#pairActions{flex-wrap:wrap}
+#pairActions .soft,#pairActions .gold{font-size:13px;padding:6px 11px}
 @container (max-width:510px){
   .desktop.compact .tag span{padding:1px 3px;gap:3px;font-size:9px;border:0}
   .desktop.compact .tag .dot{width:4px;height:4px}

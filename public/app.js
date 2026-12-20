@@ -4,10 +4,12 @@ import { drawPortrait } from './pals.js'
 import { keyOf, tones, working } from './model.js'
 import { t, defaultName, isDefault, providers, states, sources, themes } from './locale.js'
 import { setupPanels } from './panels.js'
+import { companion } from './companion.js'
 
 const $=id=>document.getElementById(id)
 const params=new URLSearchParams(location.search)
 const preview=document.documentElement.hasAttribute('data-preview')
+const viewer=document.documentElement.hasAttribute('data-companion')
 const host=window.__LumaPierWebview || window.chrome?.webview
 const desktop=!preview && host && window.__LumaPierDesktop
 const webview=desktop && host
@@ -161,7 +163,7 @@ function refresh(force=false){
   $('modeBadge').dataset.mode=demo?'demo':online?'live':'offline'
   $('demo').setAttribute('aria-pressed',demo);$('live').setAttribute('aria-pressed',!demo)
   $('demo').title=demo?t('点击查看下一个模拟任务','Show the next sample event'):t('预览模拟任务','Preview sample tasks')
-  if(preview)$('live').title=t('了解实时模式','About Live mode')
+  if(preview)$('live').title=viewer?(online?t('已与电脑配对','Paired with computer'):t('与电脑配对','Pair with your computer')):t('了解实时模式','About Live mode')
   $('studioName').textContent=prefs.name
   $('labels').hidden=!prefs.labels
   document.title=(demo?t('演示 · ',"Demo · "):'')+prefs.name+' | LumaPier'
@@ -170,10 +172,11 @@ function refresh(force=false){
 }
 function switchMode(on){
   if(on===demo)return
+  if(on&&!viewer)peer?.disconnect()
   demo=on;focused='';prior=[]
   if(on)params.set('demo','1');else params.delete('demo')
   params.delete('lang')
-  history.replaceState(null,'',location.pathname+(params.size?'?'+params:''))
+  if(location.protocol!=='file:')history.replaceState(null,'',location.pathname+(params.size?'?'+params:''))
   refresh(true)
   toast(on?t('演示模式 · 仅使用模拟任务',"Demo mode · Sample tasks only"):t('已切回本机实时状态',"Showing live activity"))
 }
@@ -183,10 +186,27 @@ const panels=setupPanels({
   info:()=>({demo,history:demo?demoLog:snapshot.history,rows,watch:snapshot.watch,saved:snapshot.historySaved}),
   toast
 })
-$('connect').onclick=panels.connect
+const peer=preview&&!viewer?null:companion({
+  viewer,toast,isLive:()=>!demo&&online,
+  receive(list){
+    const first=!online
+    online=Array.isArray(list)
+    const history=online?snapshot.history:[]
+    const agents=(list||[]).map(a=>{
+      const last=snapshot.agents.find(b=>keyOf(a)===keyOf(b))
+      if(last?.state===a.state)return last
+      history.unshift(a)
+      return a
+    })
+    snapshot={agents,history:history.slice(0,100)}
+    if(!online||first)switchMode(!online)
+    refresh()
+  }
+})
+$('connect').onclick=viewer?()=>peer.open():panels.connect
 $('config').onclick=panels.settings
 $('journal').onclick=panels.journal
-$('live').onclick=()=>preview?panels.connect():switchMode(false)
+$('live').onclick=()=>viewer&&!online?peer.open():preview&&!viewer?panels.connect():switchMode(false)
 $('demo').onclick=()=>demo?advance(true):switchMode(true)
 $('clock').onclick=()=>{
   const all=Object.keys(themes)
@@ -298,8 +318,8 @@ icons();wordmark($('logo'));sky($('skyline'))
 window.addEventListener('resize',()=>sky($('skyline')))
 if(!preview){
   const stream=new EventSource('/api/stream')
-  stream.onmessage=event=>{online=true;snapshot=JSON.parse(event.data);refresh()}
-  stream.onerror=()=>{online=false;refresh()}
+  stream.onmessage=event=>{online=true;snapshot=JSON.parse(event.data);peer.send(snapshot.agents);refresh()}
+  stream.onerror=()=>{online=false;peer.disconnect();refresh()}
 }
 let last=0
 function paint(){

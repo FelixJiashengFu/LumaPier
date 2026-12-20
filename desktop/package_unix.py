@@ -71,6 +71,35 @@ def mac_info(bundle, tmp):
     run("codesign", "--force", "--deep", "--sign", "-", "--timestamp=none", bundle)
     run("codesign", "--verify", "--deep", "--strict", bundle)
 
+def debian(tmp, bundle):
+    # Ubuntu restricts unprivileged namespaces. Scope AppArmor's userns permission
+    # to the installed executable, keeping Chromium's sandbox enabled.
+    folder = tmp / "deb"
+    (folder / "DEBIAN").mkdir(parents=True)
+    arch = {"x64": "amd64", "arm64": "arm64"}[ARCH]
+    (folder / "DEBIAN/control").write_text(
+        f"Package: lumapier\nVersion: {VERSION}\nArchitecture: {arch}\n"
+        "Maintainer: LumaPier <173298303+FelixJiashengFu@users.noreply.github.com>\n"
+        "Section: devel\nPriority: optional\n"
+        "Depends: libgtk-3-0t64 | libgtk-3-0, libnss3, libgbm1, libasound2t64 | libasound2, libxss1, libnotify4, libxtst6, xdg-utils\n"
+        "Description: Pixel art desktop studio for local coding agents\n")
+    for asset, destination in [
+        ("desktop/linux/lumapier.apparmor", "etc/apparmor.d/lumapier"),
+        ("desktop/linux/postinst", "DEBIAN/postinst"),
+        ("desktop/linux/lumapier.desktop", "usr/share/applications/lumapier.desktop"),
+        ("desktop/icon.png", "usr/share/icons/hicolor/1024x1024/apps/lumapier.png")]:
+        (folder / destination).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / asset, folder / destination)
+    (folder / "DEBIAN/postinst").chmod(0o755)
+    shutil.copytree(bundle, folder / "opt/lumapier", symlinks=True)
+    dest = OUTPUT / f"LumaPier-Linux-{ARCH}.deb"
+    run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z4", "--build", folder, dest)
+    # The install check runs only on an ephemeral GitHub-hosted runner.
+    if os.environ.get("GITHUB_ACTIONS") == "true" and "--test-installed-package" in sys.argv:
+        run("sudo", "apt-get", "install", "-y", dest)
+        return Path("/opt/lumapier/LumaPier")
+    return bundle / "LumaPier"
+
 def build(tmp):
     mac = OS == "darwin"
     e_hash, n_hash = CHECKSUMS[TARGET]
@@ -124,12 +153,17 @@ def build(tmp):
     env = {**os.environ, "LANG": "en_US.UTF-8" if mac else "C.UTF-8"}
     for key in ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "NODE_PATH"]:
         env.pop(key, None)
+    OUTPUT.mkdir(exist_ok=True)
+    if not mac and shutil.which("dpkg-deb"):
+        binary = debian(tmp, bundle)
     args = [binary, "--self-test"]
     if not mac and not os.environ.get("DISPLAY"):
         args = ["xvfb-run", "-a", "--server-args=-screen 0 1600x1000x24"] + args
     print("Testing application window", TARGET, flush=True)
-    result = run(*args, cwd=tmp, env=env, stdout=subprocess.PIPE, text=True, timeout=100)
+    result = subprocess.run(args, cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, timeout=100)
     print(result.stdout)
+    result.check_returncode()
     if "LUMAPIER_SELF_TEST_OK" not in result.stdout:
         raise RuntimeError("The packaged window did not complete its self-test")
     OUTPUT.mkdir(exist_ok=True)

@@ -9,6 +9,14 @@ if (process.isMainFrame && location.origin === config.origin && location.pathnam
   const { root, runtime, version, windows } = config
   contextBridge.exposeInMainWorld('__LumaPierDesktop', { root, runtime, version, windows })
   let receiver
+  window.addEventListener('DOMContentLoaded', () => {
+    function matchLanguage() {
+      const language = document.documentElement.lang
+      ipcRenderer.send('lumapier:command', /^zh(-|$)/i.test(language) ? 'lang:zh' : 'lang:en')
+    }
+    new MutationObserver(matchLanguage).observe(document.documentElement, { attributeFilter: ['lang'] })
+    matchLanguage()
+  }, {once: true})
   ipcRenderer.on('lumapier:view', (_event, data) => {
     if (receiver && typeof data === 'string') receiver({ data })
   })

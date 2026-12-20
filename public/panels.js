@@ -122,7 +122,7 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
     heading(t('工坊设置',"Studio settings"),'<h3>语言</h3><div class="tabs" id="language"></div><label>工坊名称<input class="field" id="rename" maxlength="18" autocomplete="off"></label><h3>海港光照</h3><div class="tabs" id="lighting"></div>'+
       '<label class="between">显示角色名牌<input id="show" type="checkbox"></label><label class="between">减少动态效果<input id="still" type="checkbox"></label>'+
       '<p class="hint">点击小动物或下方头像可以改名、换角色。角色偏好和小记保存在'+(desktop?'这台电脑的应用数据中。':'当前浏览器。')+'</p><p class="hint" id="localInfo"></p>'+
-      '<div class="pair">'+(document.documentElement.hasAttribute('data-preview')?'':'<button class="soft" hidden id="pairDevice">'+t('连接另一台设备','Pair a device')+'</button>')+
+      '<div class="pair">'+(document.documentElement.hasAttribute('data-preview')?'':'<button class="soft" id="pairDevice">'+t('连接另一台设备','Pair a device')+'</button>')+
       '<button class="gold" id="apply">保存设置</button></div>')
     $('rename').value=source.name;$('show').checked=source.labels;$('still').checked=source.still
     let theme=source.theme
@@ -136,7 +136,7 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
     })
     switchTabs($('lighting'),themes,theme,v=>theme=v)
     const {watch,saved}=info()
-    $('localInfo').textContent=document.documentElement.hasAttribute('data-preview')?t('离线演示仅使用模拟任务。','Offline demo with sample tasks only.'):watch===undefined?t('本地服务暂未连接',"Local service disconnected."):(watch?t('本机日志识别已开启。',"Local session detection is on. "):t('本机日志识别已关闭。',"Local session detection is off. "))+(saved?t('最近 48 小时内的 400 条状态变更保存在本机。',"Up to 400 updates from the past 48 hours are stored locally."):t('本次活动只保留在内存中。',"This run keeps activity in memory only."))
+    $('localInfo').textContent=document.documentElement.hasAttribute('data-companion')?t('连接电脑后可在此查看实时状态。','Pair with your computer to see live activity.') : document.documentElement.hasAttribute('data-preview')?t('离线演示仅使用模拟任务。','Offline demo with sample tasks only.'):watch===undefined?t('本地服务暂未连接',"Local service disconnected."):(watch?t('本机日志识别已开启。',"Local session detection is on. "):t('本机日志识别已关闭。',"Local session detection is off. "))+(saved?t('最近 48 小时内的 400 条状态变更保存在本机。',"Up to 400 updates from the past 48 hours are stored locally."):t('本次活动只保留在内存中。',"This run keeps activity in memory only."))
     if(desktop)$('localInfo').append(t('  LumaPier 桌面版 ',"  LumaPier Desktop ")+desktop.version)
     $('apply').onclick=()=>{
       Object.assign(prefs,{name:$('rename').value.trim()||defaultName(),theme,labels:$('show').checked,still:$('still').checked})

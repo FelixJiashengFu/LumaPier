@@ -53,7 +53,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb xauth libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1
       - name: Package and open the native app
         if: runner.os != 'Windows'
-        run: python3 desktop/package_unix.py
+        run: python3 desktop/package_unix.py --test-installed-package
       - name: Include offline web app
         if: matrix.target == 'Linux-x64'
         run: node src/preview.mjs dist/LumaPier-Preview.html
@@ -81,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          for file in LumaPier-Windows-x64.exe LumaPier-macOS-{arm64,x64}.zip LumaPier-Linux-{x64,arm64}.tar.gz LumaPier-Preview.html; do
+          for file in LumaPier-Windows-x64.exe LumaPier-macOS-{arm64,x64}.zip LumaPier-Linux-{x64,arm64}.{tar.gz,deb} LumaPier-Preview.html; do
             test -s "$file"
           done
           sha256sum LumaPier-* > SHA256SUMS.txt

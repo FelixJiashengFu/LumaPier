@@ -75,8 +75,12 @@ function service({ root, runtime, port, scratch }, lost) {
 // custom request headers, redirections, or arbitrary URLs.
 function readAPI(path, port, signal) {
   return new Promise(resolve => {
-    const unavailable = () => resolve(new Response(null, { status: 503 }))
     const type = path === '/api/stream' ? 'text/event-stream' : 'application/json'
+    // A short, empty SSE response keeps native EventSource retries active
+    // while the desktop process restarts a service that has disappeared.
+    const unavailable = () => resolve(path === '/api/stream'
+      ? new Response('retry: 2500\n\n', { headers: { 'Content-Type': type } })
+      : new Response(null, { status: 503 }))
     const req = get({ host: '127.0.0.1', port, path, agent: false, signal }, res => {
       if (res.statusCode !== 200 || res.headers['content-type']?.split(';')[0] !== type) {
         res.destroy()
@@ -97,8 +101,10 @@ function confine(session, { root, origin, port }) {
   const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
   const trusted = url => url.startsWith(origin + '/')
-  session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  session.setPermissionCheckHandler(() => false)
+  const permit = (web, permission) => permission === 'clipboard-sanitized-write' &&
+    !!web && !web.isDestroyed() && trusted(web.getURL())
+  session.setPermissionRequestHandler((web, permission, callback) => callback(permit(web, permission)))
+  session.setPermissionCheckHandler(permit)
   session.on('will-download', event => event.preventDefault())
   session.webRequest.onBeforeRequest((details, callback) => callback({
     cancel: !trusted(details.url) || details.method !== 'GET'

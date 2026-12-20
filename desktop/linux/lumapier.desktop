@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=LumaPier
+Name[zh_CN]=灯岬工坊
+Comment=A seaside studio for your coding assistants
+Comment[zh_CN]=在海边工坊中查看本机助手的工作状态
+Exec=/opt/lumapier/LumaPier
+Icon=lumapier
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+StartupWMClass=lumapier
+StartupNotify=true

@@ -233,8 +233,17 @@ async function start() {
     if (enterMini) { enterMini = false; setMini(true) }
   })
   ipcMain.on('lumapier:command', (event, command) => {
-    if (!available() || !loaded || event.sender !== web || !event.senderFrame ||
+    if (!available() || event.sender !== web || !event.senderFrame ||
         event.senderFrame !== web.mainFrame || !currentPage(event.senderFrame.url)) return
+    if (command === 'lang:en' || command === 'lang:zh') {
+      if (zh !== (command === 'lang:zh')) {
+        zh = !zh
+        installMenu()
+        if (mini && !mac) win.setMenuBarVisibility(false)
+      }
+      return
+    }
+    if (!loaded) return
     if (command === 'toggleMini') setMini(!mini)
     if (command === 'toggleFull') toggleFull()
     if (command === 'savePhoto') savePhoto()
