@@ -7,6 +7,8 @@
 <title>LumaPier · 灯岬工坊</title>
 <link rel="icon" href="/beacon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/fleet.css">
+<link rel="stylesheet" href="/planner.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -19,6 +21,7 @@
       <button id="live" aria-pressed="true"><i class="dot"></i><span>实时</span></button>
       <button id="demo" aria-pressed="false"><b data-icon="play"></b>演示</button>
     </div>
+    <button id="workers" class="soft" title="调度台" aria-label="调度台" hidden><b data-icon="graph"></b><span>调度台</span></button>
     <button id="connect" class="gold" title="接入助手" aria-label="接入助手"><b data-icon="plug"></b><span>接入助手</span></button>
     <button id="config" class="icon" title="工坊设置" aria-label="工坊设置"><b data-icon="gear"></b></button>
   </div>
@@ -43,6 +46,7 @@
   </div>
 </section>
 </main>
+<dialog id="fleet" aria-labelledby="fleet-title"></dialog>
 <dialog id="dialog"><div id="sheet"></div></dialog>
 <div id="toast" role="status" hidden></div>
 <noscript>请启用 JavaScript 来查看工坊。</noscript>

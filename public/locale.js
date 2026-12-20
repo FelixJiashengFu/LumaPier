@@ -12,7 +12,7 @@ const enStates={
   working:'Working',thinking:'Thinking',reading:'Reading',writing:'Writing',testing:'Testing',
   waiting:'Needs input',idle:'Idle',error:'Check task',done:'Done'
 }
-const enSources={watch:'Local log',cli:'Command line',hook:'Hook',mcp:'MCP tool',api:'Local API',demo:'Demo'}
+const enSources={worker:'Worker Orchestrator',watch:'Local log',cli:'Command line',hook:'Hook',mcp:'MCP tool',api:'Local API',demo:'Demo'}
 export const defaultName=()=>t('灯岬工坊','Harbor Studio')
 export const isDefault=name=>!name||name==='灯岬工坊'||name==='Harbor Studio'
 const fixedDetails={
@@ -60,6 +60,7 @@ export function setLanguage(next){
   $('room').setAttribute('aria-label',t('海边工作室，角色会根据助手状态移动','Harbor studio with characters that move as tasks change'))
   $('live').querySelector('span').textContent=t('实时','Live')
   $('demo').lastChild.textContent=t('演示','Demo')
+  mark('workers',t('调度台','Workers'))
   mark('connect',t('接入助手','Connect'))
   mark('config',t('工坊设置','Settings'))
   mark('photo',t('保存场景图片','Save a picture of the studio'))

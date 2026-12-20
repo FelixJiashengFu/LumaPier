@@ -32,6 +32,19 @@ jobs:
         with:
           node-version: '24.24.0'
           package-manager-cache: false
+      - name: Enable offline scheduling and Git worktree tests
+        if: matrix.target == 'Linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=x86_64-unknown-linux-gnu
+          version=$(node -p "require('./desktop/deno-runtime.json').version")
+          checksum=$(node -p "require('./desktop/deno-runtime.json').archives['$target']")
+          curl -fsSL --retry 4 "https://github.com/denoland/deno/releases/download/v$version/deno-$target.zip" -o "$RUNNER_TEMP/deno.zip"
+          echo "$checksum  $RUNNER_TEMP/deno.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/deno.zip" deno -d "$RUNNER_TEMP/deno-bin"
+          "$RUNNER_TEMP/deno-bin/deno" check --no-config src/orchestrator/server/main.ts
+          echo "$RUNNER_TEMP/deno-bin" >> "$GITHUB_PATH"
       - name: Test runtime, desktop service and integrations
         run: node --test
       - name: Compile Windows host
@@ -87,4 +100,4 @@ jobs:
             test -s "$file"
           done
           sha256sum LumaPier-* > SHA256SUMS.txt
-          gh release create v1.2.0 --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LumaPier 1.2.0" --notes "Desktop and browser builds" LumaPier-* SHA256SUMS.txt
+          gh release create v1.3.0 --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LumaPier 1.3.0" --notes "Desktop and browser builds" LumaPier-* SHA256SUMS.txt

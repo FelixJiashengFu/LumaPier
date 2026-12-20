@@ -54,4 +54,10 @@ module.exports = async function selfTest(win, { root, runtime, port, scratch }, 
   assert.equal(win.isAlwaysOnTop(), false)
   send('mode:live')
   await waitFor("document.querySelectorAll('.tag').length===1 && document.querySelector('#live.ok[aria-pressed=true]')")
+  assert.equal(await run('location.hash'), '')
+  send('open:workers')
+  await waitFor("document.querySelector('#fleet [data-ready=true]')")
+  await run("document.querySelector('#fleet button[data-tab=plan]').click()")
+  await run("document.querySelector('#fleet [data-preview-plan]').click()")
+  await waitFor("document.querySelectorAll('#fleet .lp-waves li').length===2")
 }

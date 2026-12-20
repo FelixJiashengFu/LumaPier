@@ -1,5 +1,6 @@
 import { brushes } from './pixel.js'
 const symbols={
+  graph:'M3 3h6v6H3zM15 15h6v6h-6zM3 15h6v6H3zM6 9v6M6 12h10q2 0 2 2v1',
   gear:'M10 3h4l1 3 3 1 2-1 2 4-2 2v2l2 2-3 4-3-1-2 1-1 2H9l-1-3-3 1-3-4 2-3v-2l-2-2 3-4 3 1Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   plug:'M8 3v6m8-6v6M5 9h14v3a7 7 0 0 1-14 0ZM12 19v3M3 9h18',
   play:'M6 3l14 9-14 9Z',

@@ -35,9 +35,16 @@ function Get-LumaPierDependency([string]$Url,[string]$Path,[string]$Digest){
 Get-LumaPierDependency "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" $webview 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B'
 Get-LumaPierDependency 'https://raw.githubusercontent.com/nodejs/node/v24.24.0/LICENSE' $nodeLicense '0D3371E921EA91519C5FB046F169EB2FB3AC3A9CEE53D06A7E87604425DC491B'
 Get-LumaPierDependency "https://nodejs.org/dist/v24.24.0/win-$Arch/node.exe" $NodeExe $nodeHash
+$deno=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'deno-runtime.json') | ConvertFrom-Json
+$targetDeno=if ($Arch -eq 'arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
+$denoZip=Join-Path $BuildDir "deno-$($deno.version)-$Arch.zip"
+$denoLicense=Join-Path $BuildDir "deno-$($deno.version)-LICENSE.md"
+Get-LumaPierDependency "https://github.com/denoland/deno/releases/download/v$($deno.version)/deno-$targetDeno.zip" $denoZip $deno.archives.$targetDeno
+Get-LumaPierDependency "https://raw.githubusercontent.com/denoland/deno/v$($deno.version)/LICENSE.md" $denoLicense $deno.license
 $stage=Join-Path $BuildDir ('stage-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 $sdk=Join-Path $stage 'sdk'
 [IO.Compression.ZipFile]::ExtractToDirectory($webview,$sdk)
+[IO.Compression.ZipFile]::ExtractToDirectory($denoZip,(Join-Path $stage 'deno'))
 $core=Join-Path $sdk 'lib\net462\Microsoft.Web.WebView2.Core.dll'
 $forms=Join-Path $sdk 'lib\net462\Microsoft.Web.WebView2.WinForms.dll'
 $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -71,17 +78,24 @@ $files=[ordered]@{
     'docs/WebView2-LICENSE.txt'=Join-Path $sdk 'LICENSE.txt'
     'docs/WebView2-NOTICE.txt'=Join-Path $sdk 'NOTICE.txt'
     'docs/Node-LICENSE.txt'=$nodeLicense
+    'docs/Deno-LICENSE.md'=$denoLicense
     'docs/connect.md'=Join-Path $project 'docs\connect.md'
+    'docs/workers.md'=Join-Path $project 'docs\workers.md'
     'docs/watch.md'=Join-Path $project 'docs\watch.md'
     'docs/Windows.md'=Join-Path $PSScriptRoot 'Windows.md'
     'package.json'=Join-Path $project 'package.json'
     'node.exe'=$NodeExe
+    'deno.exe'=Join-Path $stage 'deno\deno.exe'
 }
 foreach($file in Get-ChildItem -LiteralPath (Join-Path $project 'public') -File){
     if ($file.Extension -in '.html','.js','.css','.svg') { $files["public/$($file.Name)"]=$file.FullName }
 }
-foreach($name in 'bridge','ledger','local','mcp','server','watch'){
-    $files["src/$name.mjs"]=Join-Path $project "src\$name.mjs"
+foreach($file in Get-ChildItem -LiteralPath (Join-Path $project 'src') -File -Filter '*.mjs'){
+    $files["src/$($file.Name)"]=$file.FullName
+}
+foreach($file in Get-ChildItem -LiteralPath (Join-Path $project 'src\orchestrator') -File -Recurse){
+    $relative=$file.FullName.Substring($project.Length+1).Replace('\','/')
+    if ($relative -notmatch '/(\.|node_modules/)' -and $file.Extension -ne '.log') { $files[$relative]=$file.FullName }
 }
 $archive=Join-Path $stage 'studio.zip'
 $list=Join-Path $stage 'studio.files'
