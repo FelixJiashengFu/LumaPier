@@ -10,6 +10,7 @@ for(const name of ['model','locale','pixel','furniture','harbor','room','scene',
 }
 const svg='data:image/svg+xml;base64,'+data(await read('beacon.svg'))
 const html=(await read('index.html')).replace('<html ','<html data-preview ')
+  .replace(/<link rel="stylesheet" href="\/(fleet|planner)\.css">/g,'')
   .replaceAll('/beacon.svg',svg)
   .replace('<link rel="stylesheet" href="/studio.css">','<style>'+await read('studio.css')+'</style>')
   .replace('<script type="module" src="/app.js"></script>',

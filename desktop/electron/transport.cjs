@@ -2,7 +2,7 @@
 
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
-const { get } = require('node:http')
+const { get, request: httpRequest } = require('node:http')
 const { createServer } = require('node:net')
 const { join } = require('node:path')
 const { readFile } = require('node:fs/promises')
@@ -21,19 +21,26 @@ async function freePort() {
 function environment(port, scratch) {
   const env = { ...process.env, LUMAPIER_PORT: String(port) }
   for (const key of ['NODE_OPTIONS', 'NODE_PATH', 'NODE_REPL_HISTORY', 'ELECTRON_RUN_AS_NODE']) delete env[key]
+  delete env.LUMAPIER_CONTROL
   if (scratch) {
     env.LUMAPIER_HOME = join(scratch, 'data')
     env.LUMAPIER_HISTORY = env.LUMAPIER_WATCH = '0'
     delete env.LUMAPIER_TOKEN
+    delete env.LUMAPIER_DENO
+    env.DS_WORKERS_HOME = join(scratch, 'workers')
+    env.DS_WORKERS_HUB = 'off'
+    env.DENO_DIR = join(scratch, 'deno')
   }
   return env
 }
 
 // Reuse the same ownership handshake as the Windows host. We never send an
 // HTTP shutdown request to another instance that was running before launch.
-function service({ root, runtime, port, scratch }, lost) {
+function service({ root, runtime, port, scratch, control }, lost) {
+  const env = environment(port, scratch)
+  env.LUMAPIER_CONTROL = control
   const child = spawn(runtime, ['desktop/service.mjs'], {
-    cwd: root, env: environment(port, scratch), windowsHide: true,
+    cwd: root, env, windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore']
   })
   child.stdin.on('error', () => {})
@@ -62,7 +69,7 @@ function service({ root, runtime, port, scratch }, lost) {
     active = false
     if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
     const done = once(child, 'close').catch(() => {})
-    const force = setTimeout(() => child.kill('SIGKILL'), 3500)
+    const force = setTimeout(() => child.kill('SIGKILL'), 6500)
     child.stdin.end('stop\n')
     await done
     clearTimeout(force)
@@ -71,7 +78,7 @@ function service({ root, runtime, port, scratch }, lost) {
 }
 
 // Never load scripts or HTML from the listening process, even in shared mode.
-// Only the UI's read-only endpoints are forwarded, without cookies, proxies,
+// Shared services only receive read-only requests, without cookies, proxies,
 // custom request headers, redirections, or arbitrary URLs.
 function readAPI(path, port, signal) {
   return new Promise(resolve => {
@@ -96,21 +103,61 @@ function readAPI(path, port, signal) {
   })
 }
 
-function confine(session, { root, origin, port }) {
+// The sole write route is available only on our own child. Reconstruct the
+// request with fixed headers. Never forward cookies or follow redirects.
+async function workersAPI(request, { origin, port, control, isOwner }) {
+  if (!isOwner() || !control || request.headers.get('authorization') !== 'Bearer ' + control) {
+    return new Response(null, { status: 401 })
+  }
+  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+    return new Response(null, { status: 415 })
+  }
+  const body = Buffer.from(await request.arrayBuffer())
+  if (body.length > 8 * 1024 * 1024) return new Response(null, { status: 413 })
+  if (!isOwner()) return new Response(null, { status: 401 })
+  return new Promise(resolve => {
+    const unavailable = () => resolve(new Response(null, { status: 503 }))
+    const req = httpRequest({
+      host: '127.0.0.1', port, path: '/api/workers', method: 'POST', agent: false,
+      signal: request.signal, headers: {
+        Origin: origin, 'Content-Type': 'application/json', 'Content-Length': body.length,
+        Authorization: 'Bearer ' + control
+      }
+    }, res => {
+      if ((res.statusCode !== 200 && res.statusCode < 400) ||
+          res.headers['content-type']?.split(';')[0] !== 'application/json') {
+        res.destroy()
+        unavailable()
+        return
+      }
+      resolve(new Response(Readable.toWeb(res), {
+        status: res.statusCode, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+      }))
+    })
+    req.on('error', unavailable)
+    req.end(body)
+  })
+}
+
+function confine(session, config) {
+  const { root, origin, port } = config
   const types = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', html: 'text/html' }
   const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
   const trusted = url => url.startsWith(origin + '/')
+  const permitRequest = ({method, url}) => method === 'GET' ? trusted(url)
+    : method === 'POST' && url === origin + '/api/workers'
   const permit = (web, permission) => permission === 'clipboard-sanitized-write' &&
     !!web && !web.isDestroyed() && trusted(web.getURL())
   session.setPermissionRequestHandler((web, permission, callback) => callback(permit(web, permission)))
   session.setPermissionCheckHandler(permit)
   session.on('will-download', event => event.preventDefault())
   session.webRequest.onBeforeRequest((details, callback) => callback({
-    cancel: !trusted(details.url) || details.method !== 'GET'
+    cancel: !permitRequest(details)
   }))
   session.protocol.handle('http', async request => {
-    if (request.method !== 'GET' || !trusted(request.url)) return new Response(null, { status: 403 })
+    if (!permitRequest(request)) return new Response(null, { status: 403 })
+    if (request.method === 'POST') return workersAPI(request, config)
     const path = new URL(request.url).pathname
     if (['/api/stream', '/api/local', '/api/state'].includes(path)) return readAPI(path, port, request.signal)
     const file = path === '/' ? 'index.html' : path.slice(1)

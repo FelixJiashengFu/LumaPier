@@ -5,6 +5,7 @@ import { dataFolder } from './local.mjs'
 import { join } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { spawn } from 'node:child_process'
+import { workers } from './workers.mjs'
 import { Ledger } from './ledger.mjs'
 import { sources, providers, states } from '../public/model.js'
 
@@ -38,9 +39,11 @@ const reply = (res, code, data) => {
 }
 export async function launch({
   port = Number(process.env.LUMAPIER_PORT || 47631),
-  home = dataFolder(),
+  home = dataFolder(), engine, open = openBrowser,
+  control = randomBytes(32).toString('hex'),
   watch = process.env.LUMAPIER_WATCH !== '0', history = process.env.LUMAPIER_HISTORY !== '0'
 } = {}) {
+  if (!/^[a-f0-9]{64}$/.test(control)) throw Error('Invalid control key')
   const scan = watch && (await import('./watch.mjs')).scanLocal
   await mkdir(home, {recursive:true,mode:0o700})
   const header = Buffer.from('Bearer '+await loadToken(home))
@@ -72,9 +75,14 @@ export async function launch({
       else res.write('data: '+next+'\n\n')
     }
   }
+  const fleet = workers({control,engine,openBrowser:open,onRows(rows){
+    ledger.orchestrate(rows)
+    update()
+  }})
   async function tick() {
     if (scanning || stopped) return
     scanning = true
+    fleet.tick()
     try {
       if (scan) {ledger.scan(await scan());scanError = false}
     } catch {scanError = true;ledger.scan([])}
@@ -89,6 +97,7 @@ export async function launch({
       const topLevel = path === '/' && method === 'GET' && h['sec-fetch-mode']==='navigate' && h['sec-fetch-dest']==='document'
       if (h.host !== authority || (h.origin && h.origin !== 'http://'+authority) ||
           (!topLevel && h['sec-fetch-site'] && !['none','same-origin'].includes(h['sec-fetch-site']))) return reply(res,403,{error:'origin'})
+      if (path==='/api/workers') return await fleet.request(req,res,reply,'http://'+authority)
       if ((path === '/api/events' || path === '/api/stop') && method === 'POST') {
         const token = Buffer.from(h.authorization || '')
         if (token.length !== header.length || !timingSafeEqual(token,header)) return reply(res,401,{error:'token'})
@@ -141,16 +150,19 @@ export async function launch({
     clearInterval(polling); clearInterval(ping)
     for (const res of streams) res.end()
     await new Promise(resolve=>{server.close(resolve); server.closeAllConnections()})
-    await pending
+    await Promise.all([pending,fleet.close()])
   }
-  return {url:'http://'+host+':'+server.address().port,stop}
+  const url='http://'+host+':'+server.address().port
+  return {url,controlUrl:url+'/#workers='+control,stop}
 }
 function openBrowser(url) {
   const [exe,...args]=process.platform==='win32'?['rundll32.exe','url.dll,FileProtocolHandler',url]:
     [process.platform==='darwin'?'open':'xdg-open',url]
   const child=spawn(exe,args,{detached:true,stdio:'ignore',windowsHide:true})
-  child.on('error',()=>console.log('请手动打开 '+url))
-  child.unref()
+  return new Promise((resolve,reject)=>{
+    child.once('error',()=>reject(Error('Cannot launch system browser')))
+    child.once('spawn',()=>{child.unref();resolve()})
+  })
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   const port = Number(process.env.LUMAPIER_PORT || 47631)
@@ -159,13 +171,14 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid LUMAPIER_PORT')
     const app=await launch({port})
     console.log('LumaPier   '+app.url+'\nCtrl+C to stop')
-    if(open) openBrowser(app.url)
+    if(open) await openBrowser(app.controlUrl).catch(()=>console.log('Private control link: '+app.controlUrl))
+    else console.log('Private control link (do not share): '+app.controlUrl)
     for (const sig of ['SIGINT','SIGTERM']) process.once(sig,()=>app.stop())
   } catch (err) {
     if (err.code==='EADDRINUSE' && open) {
       const url='http://'+host+':'+port
       const old=await fetch(url+'/health',{redirect:'error',signal:AbortSignal.timeout(1500)}).then(r=>r.json()).catch(()=>null)
-      if (old?.service==='lumapier') {openBrowser(url);process.exit(0)}
+      if (old?.service==='lumapier') {console.log('Monitor only. Use the original window for worker control.');await openBrowser(url);process.exit(0)}
     }
     console.error('LumaPier could not start.',err.message)
     process.exitCode=1

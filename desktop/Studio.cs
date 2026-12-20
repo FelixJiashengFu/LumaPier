@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -29,6 +30,7 @@ namespace LumaPier {
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr handle,int attr,ref int value,int size);
         readonly string root,home,qa,origin,runtime;
+        readonly string control;
         readonly WebView2 web=new WebView2();
         readonly Label splash=new Label();
         readonly NotifyIcon tray=new NotifyIcon();
@@ -55,6 +57,9 @@ namespace LumaPier {
         }
         internal Studio(string root,string home,EventWaitHandle signal,string[] args,string qa) {
             this.root=root;this.home=home;this.signal=signal;this.qa=qa;
+            var key=new byte[32];
+            using(var rng=RandomNumberGenerator.Create())rng.GetBytes(key);
+            control=BitConverter.ToString(key).Replace("-","").ToLowerInvariant();
             runtime=Path.Combine(root,"node.exe");
             port=qa==null?Int32.Parse(Environment.GetEnvironmentVariable("LUMAPIER_PORT")??"47631"):FreePort();
             if(port<1||port>65535)throw new InvalidOperationException(L("本机端口设置无效。","The local port setting is invalid."));
@@ -126,13 +131,14 @@ namespace LumaPier {
             menu.Items.Add(new ToolStripSeparator());
             AddAction("实时状态","Live activity","mode:live");
             AddAction("演示模式","Demo mode","mode:demo");
+            AddAction("调度台","Workers","open:workers");
             AddAction("工作日志","Activity log","open:journal");
             AddAction("接入助手","Connect an assistant","open:connect");
             AddAction("工坊设置","Studio settings","open:settings");
             menu.Items.Add(new ToolStripSeparator());
             AddItem("关于灯岬工坊","About LumaPier",(s,e)=>{
                 Reveal();
-                var info="LumaPier  1.2.0    ·    Windows\n\n"+
+                var info="LumaPier  1.3.0    ·    Windows\n\n"+
                     (owned?L("本机服务由本窗口启动，退出时自动关闭。","The local service will stop when you quit LumaPier."):
                         L("正在共享已运行的工坊服务，退出时保留该服务。","The shared service will keep running when you quit LumaPier."))+
                     "\n"+origin+"\n\n"+L("查看使用说明和组件许可？","Open the guides and component licenses?");
@@ -201,10 +207,18 @@ namespace LumaPier {
             psi.EnvironmentVariables.Remove("NODE_OPTIONS");
             psi.EnvironmentVariables.Remove("NODE_PATH");
             psi.EnvironmentVariables.Remove("NODE_REPL_HISTORY");
+            psi.EnvironmentVariables.Remove("LUMAPIER_CONTROL");
+            if(qa!=null){
+                psi.EnvironmentVariables.Remove("LUMAPIER_DENO");
+                psi.EnvironmentVariables["DS_WORKERS_HOME"]=Path.Combine(qa,"workers");
+                psi.EnvironmentVariables["DS_WORKERS_HUB"]="off";
+                psi.EnvironmentVariables["DENO_DIR"]=Path.Combine(qa,"deno");
+            }
             return psi;
         }
         async Task StartService() {
             var child=new Process {StartInfo=StartInfo("desktop/service.mjs")};
+            child.StartInfo.EnvironmentVariables["LUMAPIER_CONTROL"]=control;
             child.Start();service=child;
             child.BeginErrorReadLine();
             var line=child.StandardOutput.ReadLineAsync();
@@ -219,12 +233,13 @@ namespace LumaPier {
             }
         }
         void StopService(){
+            owned=false;
             var p=service;service=null;
             if(p==null)return;
             try{
                 if(!p.HasExited){
                     try {p.StandardInput.WriteLine("stop");p.StandardInput.Close();}catch(IOException){}
-                    if(!p.WaitForExit(3200))p.Kill();
+                    if(!p.WaitForExit(6500))p.Kill();
                 }
             }catch(InvalidOperationException){}finally{p.Dispose();}
         }
@@ -250,7 +265,13 @@ namespace LumaPier {
             string url=e.Request.Uri;
             if(!Local(url))return;
             var path=new Uri(url).AbsolutePath;
-            if(path.StartsWith("/api/",StringComparison.Ordinal))return;
+            if(path.StartsWith("/api/",StringComparison.Ordinal)){
+                if(path=="/api/workers"&&e.Request.Method=="POST"&&owned&&service!=null&&!service.HasExited&&
+                   e.Request.Headers.Contains("Authorization")&&e.Request.Headers.GetHeader("Authorization")=="Bearer "+control)return;
+                if(e.Request.Method=="GET"&&(path=="/api/stream"||path=="/api/state"||path=="/api/local"))return;
+                e.Response=web.CoreWebView2.Environment.CreateWebResourceResponse(null,403,"Forbidden","");
+                return;
+            }
             var file=path=="/"?"index.html":path.Substring(1);
             string type=null;
             switch(Path.GetExtension(file)){
@@ -333,7 +354,7 @@ namespace LumaPier {
                     if(command=="lang:zh")SetLanguage(false);
                     if(command=="lang:en")SetLanguage(true);
                 };
-                var json=new JavaScriptSerializer().Serialize(new {root=root,runtime=runtime,version="1.2.0"});
+                var json=new JavaScriptSerializer().Serialize(new {root=root,runtime=runtime,version="1.3.0"});
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if(window.top===window && location.origin==='"+origin+"'){"+
                     "Object.defineProperty(window,'__LumaPierDesktop',{value:Object.freeze("+json+")});"+
@@ -346,7 +367,7 @@ namespace LumaPier {
                 await start;
                 if(closed)return;
                 core.NavigationCompleted+=Loaded;
-                core.Navigate(origin+(showDemo?"/?demo=1":"/"));
+                core.Navigate(origin+(showDemo?"/?demo=1":"/")+(owned?"#workers="+control:""));
                 heartbeat.Start();
             }catch(WebView2RuntimeNotFoundException){
                 Fail(new Exception(L("需要 Microsoft Edge WebView2 Runtime。请安装后重新打开。","Please install the Microsoft Edge WebView2 Runtime and reopen LumaPier.")+"\nhttps://developer.microsoft.com/microsoft-edge/webview2/"));

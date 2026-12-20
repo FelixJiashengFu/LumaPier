@@ -4,6 +4,12 @@
 
 Start with Node.js 24. The web service, bridge and test suite use only built-in modules. Desktop builds download pinned runtime archives and verify SHA-256 digests. Build outputs go in `dist/` or the build directory specified on the command line. Use a clean checkout for packaging.
 
+## Bundled worker runtime
+
+The six desktop builds include Node.js 24.24.0 and Deno 2.9.9. The packagers verify the platform archives with SHA-256 before bundling. See [runtime hashes](../desktop/deno-runtime.json) and [engine provenance](../src/orchestrator/UPSTREAM.md). Desktop smoke tests run a two-layer offline plan in the actual window. They use a temporary state directory and leave the normal Hub alone.
+
+To run all integration tests from source, install Git 2.38+ and Deno 2.9.9. Set `LUMAPIER_DENO` to an absolute path if necessary. On Linux x64, CI runs the engine tests with the same pinned Deno. The isolated fixture uses a local Node process in real Git worktrees. It exercises failed review, recovery, restart, integration, exact-commit acceptance, preview, writeback and cleanup. No provider account is needed. The local monitor works without Deno. See [Workers](workers.md#workers-in-lumapier) for controls and lifecycle.
+
 ## Local server
 
 ```sh

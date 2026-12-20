@@ -1,5 +1,7 @@
 # Connect an agent to LumaPier
 
+See [Workers](workers.md#workers-in-lumapier) to dispatch tasks. The reporting interfaces below only transmit status.
+
 [Overview](../README.md) · [中文接入指南](connect.md) · [本机会话识别](watch.md)
 
 Open the desktop app, select **Live**, and start a task in your usual client. If a character appears, you can skip setup. For explicit updates, select **Connect**, choose your client, and copy the command under **Test**. Run it on the same computer. The character should show **Done**. This checks the reporting channel without calling a model.

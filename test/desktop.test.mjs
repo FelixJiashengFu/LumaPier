@@ -140,3 +140,53 @@ test('invalid desktop port never starts a server', async t => {
   const app = await host(t,'70000')
   await app.expectExit(1,'ERROR startup')
 })
+
+test('Electron confines worker requests to its own authenticated JSON endpoint', async t => {
+  const { confine } = await import('../desktop/electron/transport.cjs')
+  const hits = []
+  const port = await listen(t, async (req, res) => {
+    let payload = ''
+    for await (const chunk of req) payload += chunk
+    hits.push({ headers:req.headers, payload, method:req.method, path:req.url })
+    if (payload === '{}') res.writeHead(302, { Location:'/not-workers', 'Content-Type':'application/json' })
+    else res.writeHead(400, { 'Content-Type':'application/json', 'Set-Cookie':'no=forward' })
+    res.end('{"error":"not a real plan"}')
+  })
+  const origin = 'http://127.0.0.1:' + port, control = 'a'.repeat(64)
+  let owner = true, handle, check
+  confine({
+    setPermissionRequestHandler(){}, setPermissionCheckHandler(){}, on(){},
+    webRequest:{ onBeforeRequest(fn){ check = fn } },
+    protocol:{ handle(scheme, fn){ assert.equal(scheme,'http'); handle = fn } }
+  }, { origin, port, control, isOwner:()=>owner })
+  const request = (path = '/api/workers', body = '{"name":"plan"}', key = control, type = 'application/json') =>
+    new Request(origin+path, { method:'POST', body, headers:{
+      Authorization:'Bearer '+key, 'Content-Type':type, Cookie:'secret=private', 'X-Other':'private'
+    } })
+  for (const path of ['/api/stop', '/api/events', '/api/workers?extra', '/api/workers/', '/']) {
+    const req = request(path)
+    check(req, ({cancel})=>assert.equal(cancel,true))
+    assert.equal((await handle(req)).status,403)
+  }
+  check({method:'POST', url:'http://example.org/api/workers'}, ({cancel})=>assert.equal(cancel,true))
+  assert.equal((await handle(request('/api/workers','{}','b'.repeat(64)))).status,401)
+  assert.equal((await handle(request('/api/workers','{}',control,'text/plain'))).status,415)
+  owner = false
+  assert.equal((await handle(request())).status,401)
+  assert.equal(hits.length,0)
+  owner = true
+  check(request(), ({cancel})=>assert.equal(cancel,false))
+  const response = await handle(request())
+  assert.equal(response.status,400)
+  assert.equal(response.headers.get('set-cookie'),null)
+  assert.deepEqual(await response.json(),{error:'not a real plan'})
+  assert.equal(hits[0].headers.origin,origin)
+  assert.equal(hits[0].headers.authorization,'Bearer '+control)
+  assert.equal(hits[0].headers.cookie,undefined)
+  assert.equal(hits[0].headers['x-other'],undefined)
+  assert.equal(hits[0].path,'/api/workers')
+  assert.equal(hits[0].method,'POST')
+  assert.equal(hits[0].payload,'{"name":"plan"}')
+  assert.equal((await handle(request('/api/workers','{}'))).status,503)
+  assert.equal(hits.length,2)
+})

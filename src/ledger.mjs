@@ -18,6 +18,7 @@ export function normalize(row, now, local = false) {
 export class Ledger {
   constructor(history = []) {
     this.events = new Map()
+    this.workers = new Map()
     this.recent = new Map()
     this.observed = new Map()
     this.changedAt = new Map()
@@ -42,6 +43,12 @@ export class Ledger {
       if (row && Number.isFinite(raw.changedAt)) this.changedAt.set(keyOf(row), Math.min(raw.changedAt, now))
     }
   }
+  orchestrate(rows) {
+    this.workers = new Map(rows.map(row=>{
+      const key=keyOf(row), old=this.workers.get(key)
+      return [key,old?.state===row.state && old.alias===row.alias ? old : row]
+    }))
+  }
   snapshot(now = Date.now()) {
     const items = new Map(this.observed)
     for (const [key, row] of this.events) {
@@ -56,6 +63,10 @@ export class Ledger {
       }
       if (items.has(key) && stale) continue
       items.set(key,stale ? {...row,state:'idle',detail:'暂未收到新状态',at:row.at+staleAfter} : row)
+    }
+    for (const [key,{alias,...row}] of this.workers) {
+      if (alias && items.get(alias)?.source==='watch') items.delete(alias)
+      items.set(key,row)
     }
     const ordered = [...items.values()].sort((a,b)=> b.at-a.at)
     const prior = this.history.slice()

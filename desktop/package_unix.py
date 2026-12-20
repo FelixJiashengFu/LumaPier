@@ -15,6 +15,7 @@ OUTPUT = ROOT / "dist"
 VERSION = json.loads((ROOT / "package.json").read_text())["version"]
 ELECTRON = "44.10.2"
 NODE = "24.24.0"
+DENO = json.loads((ROOT / "desktop/deno-runtime.json").read_text())
 OS = sys.platform
 ARCH = {"x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine().lower()]
 TARGET = f"{OS}-{ARCH}"
@@ -130,6 +131,17 @@ def build(tmp):
     runtime = resources / "node/bin/node"
     shutil.copy2(tmp / node_name / "bin/node", runtime)
     shutil.copy2(tmp / node_name / "LICENSE", resources / "node/LICENSE")
+    deno_target = ("aarch64" if ARCH == "arm64" else "x86_64") + ("-apple-darwin" if mac else "-unknown-linux-gnu")
+    deno_zip = tmp / "deno.zip"
+    fetch(f"https://github.com/denoland/deno/releases/download/v{DENO['version']}/deno-{deno_target}.zip",
+          DENO["archives"][deno_target], deno_zip)
+    fetch(f"https://raw.githubusercontent.com/denoland/deno/v{DENO['version']}/LICENSE.md",
+          DENO["license"], resources / "node/Deno-LICENSE.md")
+    run("unzip", "-qo", deno_zip, "deno", "-d", runtime.parent)
+    deno = runtime.with_name("deno")
+    deno.chmod(0o755)
+    if subprocess.check_output([str(deno), "--version"], text=True).split()[1] != DENO["version"]:
+        raise RuntimeError("Unexpected Deno version")
     app = resources / "app"
     app.mkdir()
     for directory in ["public", "src", "desktop/electron"]:
@@ -139,7 +151,9 @@ def build(tmp):
             dest = app / directory / source.name
             dest.parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(source, dest)
-    for f in ["desktop/icon.png", "desktop/service.mjs", "docs/watch.md", "docs/connect.md"]:
+    shutil.copytree(ROOT / "src/orchestrator", app / "src/orchestrator",
+                    ignore=shutil.ignore_patterns(".*", "node_modules", "*.log"))
+    for f in ["desktop/icon.png", "desktop/service.mjs", "docs/watch.md", "docs/connect.md", "docs/workers.md"]:
         (app / f).parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(ROOT / f, app / f)
     (app / "package.json").write_text(json.dumps({
@@ -151,7 +165,7 @@ def build(tmp):
     if subprocess.check_output([str(runtime), "--version"], text=True).strip() != "v" + NODE:
         raise RuntimeError("Unexpected Node version")
     env = {**os.environ, "LANG": "en_US.UTF-8" if mac else "C.UTF-8"}
-    for key in ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "NODE_PATH"]:
+    for key in ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "NODE_PATH", "LUMAPIER_DENO"]:
         env.pop(key, None)
     OUTPUT.mkdir(exist_ok=True)
     if not mac and shutil.which("dpkg-deb"):

@@ -15,6 +15,22 @@ const desktop=!preview && host && window.__LumaPierDesktop
 const webview=desktop && host
 if(desktop)document.body.classList.add('desktop')
 else if(params.has('mini'))document.body.classList.add('compact')
+// Fragments are never sent with HTTP requests. Remove the launch capability
+// before copying the URL, opening a mini window or changing language.
+let control='', fleet, crew=new Map()
+if(!preview){
+  const key=location.hash.match(/^#workers=([a-f0-9]{64})$/)?.[1]
+  if(key){
+    control=key
+    history.replaceState(null,'',location.pathname+location.search)
+  }
+  if(!desktop && !params.has('mini')){
+    try {
+      if(key)sessionStorage.setItem('lp.workers',key)
+      else control=sessionStorage.getItem('lp.workers')||''
+    } catch {}
+  }
+}
 const stored=(key,backup)=>{
   try {return JSON.parse(localStorage.getItem('lp.'+key))??backup}catch{return backup}
 }
@@ -87,6 +103,13 @@ function openProfile(key){
   if(!row)return
   if(!tags.has(key)){focused=key;refresh(true)}
   panels.profile(row)
+  if(row.source==='worker' && control){
+    const jump=document.createElement('button')
+    jump.className='soft'
+    jump.textContent=t('在调度台查看任务 →','Show task in Workers →')
+    jump.onclick=()=>{$('dialog').close();openFleet(crew.get(key)?.runId,crew.get(key)?.id)}
+    $('detail').after(jump)
+  }
 }
 function render(rows,onStage){
   const members=$('members'),labels=$('labels')
@@ -136,6 +159,8 @@ function refresh(force=false){
   const ordered=prior.map(k=>actual.find(a=>keyOf(a)===k))
   const used=new Set()
   rows=ordered.map(row=>{
+    const task=crew.get(keyOf(row))
+    if(task)row={...row,name:task.id,detail:task.engine+' · '+task.id+' · '+task.now}
     const pref=prefs.pals[row.provider]||{}
     let kind=pref.kind??profiles.indexOf(row.provider)%8
     for(let i=0;i<8&&used.has(kind);i++)kind=(kind+1)%8
@@ -204,6 +229,27 @@ const peer=preview&&!viewer?null:companion({
   }
 })
 $('connect').onclick=viewer?()=>peer.open():panels.connect
+async function openFleet(runId,taskId){
+  if(preview)return
+  try{
+    if(!fleet){
+      const {createFleet}=await import('./fleet.js')
+      fleet??=createFleet({control,portrait,kindOf:key=>rows.find(r=>keyOf(r)===key)?.kind,showLive:()=>switchMode(false),sync(board){
+        crew.clear()
+        let running=0
+        for(const run of board.runs)for(const task of run.tasks){
+          crew.set(task.stageKey,{...task,runId:run.id})
+          if(task.phase==='working')running++
+        }
+        $('workers').classList.toggle('busy',running>0)
+        refresh()
+      }})
+    }
+    fleet.open({runId,taskId,demo})
+  }catch(error){toast(error.message)}
+}
+$('workers').hidden=preview
+$('workers').onclick=()=>openFleet()
 $('config').onclick=panels.settings
 $('journal').onclick=panels.journal
 $('live').onclick=()=>viewer&&!online?peer.open():preview&&!viewer?panels.connect():switchMode(false)
@@ -243,7 +289,7 @@ $('expand').onclick=async ()=>{
 }
 document.addEventListener('fullscreenchange',()=>fullDisplay(!!document.fullscreenElement))
 if(!webview)window.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&!$('dialog').open&&!document.fullscreenElement)fullDisplay(false)
+  if(e.key==='Escape'&&!document.querySelector('dialog[open]')&&!document.fullscreenElement)fullDisplay(false)
 })
 $('mini').onclick=async ()=>{
   if(webview)return webview.postMessage('toggleMini')
@@ -277,6 +323,7 @@ if(webview){
     }
   }
   webview.addEventListener('message',({data})=>{
+    if(['mini:on','mode:live','mode:demo','open:settings','open:journal','open:connect'].includes(data))fleet?.close()
     switch(data){
       case 'photo:saved': toast(t('已保存无标签场景',"Saved the studio image without tags"));break
       case 'mini:on': mode('full',false);mode('mini',true);break
@@ -288,13 +335,14 @@ if(webview){
         $('dialog').close()
         switchMode(data==='mode:demo')
         break
+      case 'open:workers': $('dialog').close();openFleet();break
       case 'open:settings': panels.settings();break
       case 'open:journal': panels.journal();break
       case 'open:connect': panels.connect();break
     }
   })
   window.addEventListener('keydown',e=>{
-    if(e.key!=='Escape'||e.repeat||e.isComposing||e.defaultPrevented||$('dialog').open)return
+    if(e.key!=='Escape'||e.repeat||e.isComposing||e.defaultPrevented||document.querySelector('dialog[open]'))return
     if(document.body.classList.contains('compact'))webview.postMessage('toggleMini')
     else if(document.body.classList.contains('wide'))webview.postMessage('toggleFull')
   })

@@ -53,7 +53,13 @@ namespace LumaPier {
             await page.ExecuteScriptAsync("document.getElementById('close').click()");
             Send("mode:live");
             await WaitFor("document.querySelectorAll('.tag').length===1");
-            File.WriteAllText(Path.Combine(qa,"passed.txt"),"WebView2 desktop + bundled Node + live updates + tools + demo + mini + fullscreen + journal + restore OK. Port "+port);
+            await WaitFor("location.hash===''");
+            Send("open:workers");
+            await WaitFor("document.querySelector('#fleet [data-ready=true]')");
+            await page.ExecuteScriptAsync("document.querySelector('#fleet button[data-tab=plan]').click()");
+            await page.ExecuteScriptAsync("document.querySelector('#fleet [data-preview-plan]').click()");
+            await WaitFor("document.querySelectorAll('#fleet .lp-waves li').length===2");
+            File.WriteAllText(Path.Combine(qa,"passed.txt"),"WebView2 desktop + bundled Node and Deno + workers + live updates + tools + demo + mini + fullscreen + journal + restore OK. Port "+port);
         }
     }
 }

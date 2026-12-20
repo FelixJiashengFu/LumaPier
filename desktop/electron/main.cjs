@@ -3,6 +3,7 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, screen, session } = require('electron')
 const { resolve, join, extname } = require('node:path')
 const { tmpdir } = require('node:os')
+const { randomBytes } = require('node:crypto')
 const { mkdtempSync, mkdirSync, rmSync } = require('node:fs')
 const { writeFile } = require('node:fs/promises')
 const { confine, freePort, service } = require('./transport.cjs')
@@ -13,7 +14,7 @@ const root = resolve(__dirname, '../..')
 const runtime = !app.isPackaged && process.env.LUMAPIER_NODE
   ? resolve(process.env.LUMAPIER_NODE)
   : join(process.resourcesPath, 'node', 'bin', 'node')
-const version = '1.2.0'
+const version = '1.3.0'
 const scratch = selfTest ? mkdtempSync(join(tmpdir(), 'lumapier-qa-')) : null
 app.setName('LumaPier')
 app.enableSandbox()
@@ -61,6 +62,7 @@ async function lostService() {
   if (stopping || reconnecting) return
   if (selfTest || !loaded) return fail(new Error('The local service stopped unexpectedly.'))
   reconnecting = true
+  owned = false
   try {
     bridge = service(config, lostService)
     owned = await bridge.ready
@@ -164,6 +166,7 @@ function installMenu() {
     } },
     { type: 'separator' },
     command('接入助手', 'Connect assistants', 'open:connect'),
+    command('调度台', 'Workers', 'open:workers', 'CmdOrCtrl+Shift+O'),
     command('工作日志', 'Journal', 'open:journal', 'CmdOrCtrl+J'),
     command('工坊设置', 'Settings', 'open:settings', 'CmdOrCtrl+,'),
     { type: 'separator' },
@@ -192,7 +195,8 @@ async function start() {
   const port = selfTest ? await freePort() : Number(process.env.LUMAPIER_PORT || 47631)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid LUMAPIER_PORT')
   const origin = 'http://127.0.0.1:' + port
-  config = { runtime, root, origin, port, scratch }
+  config = { runtime, root, origin, port, scratch, control: randomBytes(32).toString('hex'),
+    isOwner: () => owned && !stopping }
   bridge = service(config, lostService)
   owned = await bridge.ready
   if (stopping) return
@@ -249,6 +253,7 @@ async function start() {
     if (command === 'savePhoto') savePhoto()
   })
   const url = new URL(origin)
+  if (owned) url.hash = 'workers=' + config.control
   if (!selfTest && process.argv.includes('--demo')) url.searchParams.set('demo','1')
   if (language) url.searchParams.set('lang',language)
   await win.loadURL(url.href)

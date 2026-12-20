@@ -4,3 +4,6 @@
 *.gif binary
 *.ico binary
 *.webp binary
+
+*.wasm binary
+*.gz binary

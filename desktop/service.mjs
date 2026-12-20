@@ -1,8 +1,21 @@
-// Child of the Windows host. Keep stdout reserved for a single startup result.
+// Child of the desktop host. Keep stdout reserved for a single startup result.
 import { get } from 'node:http'
+import { existsSync } from 'node:fs'
+import { dirname, delimiter, join } from 'node:path'
 import { launch } from '../src/server.mjs'
 
+// Finder and desktop launchers need not inherit the user's shell PATH. The
+// packaged math runtime invokes Node by name, adjacent to the pinned Deno.
+const bin = dirname(process.execPath)
+const deno = join(bin, process.platform === 'win32' ? 'deno.exe' : 'deno')
+if (existsSync(deno)) {
+  process.env.LUMAPIER_DENO ||= deno
+  process.env.PATH = [bin, process.env.PATH].filter(Boolean).join(delimiter)
+}
+
 const port = Number(process.env.LUMAPIER_PORT || 47631)
+const control = process.env.LUMAPIER_CONTROL
+delete process.env.LUMAPIER_CONTROL
 let finish
 const closed = new Promise(resolve => { finish = resolve })
 let closing = false
@@ -11,7 +24,7 @@ function shutdown(code = 0) {
   closing = true
   finish(code)
   // Do not leave a detached watcher if startup or a filesystem operation hangs.
-  setTimeout(() => process.exit(code), 5000).unref()
+  setTimeout(() => process.exit(code), 6000).unref()
 }
 
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => shutdown())
@@ -80,7 +93,7 @@ async function main() {
     if (probeError.code !== 'ECONNREFUSED') throw new Error('port')
     if (closing) return 0
     try {
-      app = await launch({ port })
+      app = await launch({ port, control })
     } catch (error) {
       if (error.code !== 'EADDRINUSE') throw error
       // Another host may have acquired the port between the probe and listen.

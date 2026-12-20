@@ -25,6 +25,16 @@ A corgi writes code while a penguin runs tests. When a tool needs your approval,
   <br><sub>Sample sessions, with the lighting cycle sped up. Click the scene to try it.</sub>
 </p>
 
+## Coordinate workers in the studio
+
+Open **Live → Workers → Plan** and choose **Preview plan** without a project path. Two investigations run in parallel, then a third task combines their reports. Set a Git project, engines, models and file scopes when you are ready to dispatch.
+
+<img src="docs/media/workers-en.png" width="720" alt="The selected summary task depends on the structure and coverage reports. The offline preview shows both layers.">
+
+Select a character to inspect reports and patches, retry a task or preview a write after review. **Research** includes offline paired measurements and a local workbench for mathematics and manuscripts. See the [guide and all 23 tools](docs/workers.md#workers-in-lumapier).
+
+Workers ships with the 1.3.0 source and desktop builds. If the latest download is still 1.2.0, [run from source](#run-from-source) with Deno 2 installed. Dispatch requires Git and configured workers, can send project content to providers and may incur charges. Use trusted projects and checks. The online demo and paired viewers cannot dispatch work.
+
 ## Get LumaPier
 
 Desktop builds include Node.js. LumaPier needs no model key. Your coding tools keep their own authentication and permissions.
