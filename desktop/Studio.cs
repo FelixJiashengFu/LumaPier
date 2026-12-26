@@ -138,7 +138,7 @@ namespace LumaPier {
             menu.Items.Add(new ToolStripSeparator());
             AddItem("关于灯岬工坊","About LumaPier",(s,e)=>{
                 Reveal();
-                var info="LumaPier  1.4.0    ·    Windows\n\n"+
+                var info="LumaPier  1.4.1    ·    Windows\n\n"+
                     (owned?L("本机服务由本窗口启动，退出时自动关闭。","The local service will stop when you quit LumaPier."):
                         L("正在共享已运行的工坊服务，退出时保留该服务。","The shared service will keep running when you quit LumaPier."))+
                     "\n"+origin+"\n\n"+L("查看使用说明和组件许可？","Open the guides and component licenses?");
@@ -354,7 +354,7 @@ namespace LumaPier {
                     if(command=="lang:zh")SetLanguage(false);
                     if(command=="lang:en")SetLanguage(true);
                 };
-                var json=new JavaScriptSerializer().Serialize(new {root=root,runtime=runtime,version="1.4.0"});
+                var json=new JavaScriptSerializer().Serialize(new {root=root,runtime=runtime,version="1.4.1"});
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if(window.top===window && location.origin==='"+origin+"'){"+
                     "Object.defineProperty(window,'__LumaPierDesktop',{value:Object.freeze("+json+")});"+

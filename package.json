@@ -1,7 +1,7 @@
 {
   "name":"lumapier",
   "private":true,
-  "version":"1.4.0",
+  "version":"1.4.1",
   "description":"A local pixel-art studio for coding assistants and parallel worktrees",
   "type":"module",
   "engines":{"node":">=20"},

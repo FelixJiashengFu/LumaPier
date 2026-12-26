@@ -100,4 +100,4 @@ jobs:
             test -s "$file"
           done
           sha256sum LumaPier-* > SHA256SUMS.txt
-          gh release create v1.4.0 --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LumaPier 1.4.0" --notes "Desktop and browser builds" LumaPier-* SHA256SUMS.txt
+          gh release create v1.4.1 --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LumaPier 1.4.1" --notes "Desktop and browser builds" LumaPier-* SHA256SUMS.txt
