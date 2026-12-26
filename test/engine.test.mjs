@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Engine } from '../src/engine.mjs'
@@ -71,6 +71,31 @@ test('one MCP session multiplexes offline planning, research and run snapshots',
   assert.match(await page.text(), /studio\/app.js/)
   await engine.close()
   assert.equal(engine.active, false)
+})
+
+test('shared snapshots reflect retries and cleanup by the same external owner', { skip: !hasDeno }, async t => {
+  const { open, root, env } = await fixture(t)
+  const engine = open()
+  const dir = join(env.DS_WORKERS_HOME, 'runs', 'shared')
+  await mkdir(dir, { recursive: true })
+  const task = { id: 'writer', engine: 'codex', state: 'done', attempts: [], progress: { turns: 0, tools: 0 } }
+  const run = { id: 'shared', owner: process.pid, repo: root, createdAt: Date.now(), tasks: [task] }
+  async function persist() {
+    await writeFile(join(dir, 'run.tmp'), JSON.stringify(run))
+    await rename(join(dir, 'run.tmp'), join(dir, 'run.json'))
+  }
+  await persist()
+  assert.equal((await engine.snapshot()).runs[0].tasks[0].state, 'done')
+  task.state = 'running'
+  await persist()
+  assert.equal((await engine.snapshot()).runs[0].tasks[0].state, 'running')
+  task.state = 'done'
+  run.cleaned = true
+  await persist()
+  assert.deepEqual((await engine.snapshot()).runs, [])
+  assert.equal((await engine.snapshot(run.id)).runs[0].cleaned, true)
+  await rm(dir, { recursive: true })
+  assert.deepEqual((await engine.snapshot(run.id)).runs, [])
 })
 
 test('local fixture workers review, persist, integrate, preview and land in an isolated Git project',

@@ -1763,9 +1763,7 @@ export function listRunsText(): string {
 }
 
 // ---------- worker panel snapshot ----------
-// JSON-safe view of every recent run for the local panel page (server/panel.ts). In-memory runs
-// win over their run.json on disk (fresher progress); disk-only runs (driven by another harness
-// server sharing this state home) are merged in so one panel shows the whole picture.
+// JSON-safe view of recent runs for the local panel page (server/panel.ts).
 
 export type PanelPhase = "working" | "resting" | "done" | "failed";
 
@@ -1860,20 +1858,21 @@ function panelWorkflow(run: Run) {
 
 export function panelSnapshot(studio = false, runId?: string): PanelSnapshot {
   const byId = new Map<string, Run>();
+  // Only our own live work can be ahead of run.json. A finished run loaded
+  // at startup may have been retried or cleaned by its original owner since.
+  for (const r of runs.values()) {
+    if ((runId && r.id !== runId) || r.owner !== Deno.pid) continue;
+    if (saveTimers.has(r.id) || r.tasks.some((t) => !TERMINAL.has(t.state))) byId.set(r.id, r);
+  }
   try {
     for (const e of Deno.readDirSync(join(STATE_HOME, "runs"))) {
-      if (!e.isDirectory || (runId && e.name !== runId)) continue;
+      if (!e.isDirectory || (runId && e.name !== runId) || byId.has(e.name)) continue;
       try {
         const r = JSON.parse(Deno.readTextFileSync(join(runDir(e.name), "run.json"))) as Run;
-        if (r && typeof r.id === "string" && Array.isArray(r.tasks)) byId.set(r.id, r);
+        if (r && r.id === e.name && Array.isArray(r.tasks)) byId.set(r.id, r);
       } catch { /* not a run */ }
     }
   } catch { /* no state dir yet */ }
-  for (const r of runs.values()) {
-    if (runId && r.id !== runId) continue;
-    const saved = byId.get(r.id);
-    if (saved ? saved.owner === r.owner : r.owner === Deno.pid) byId.set(r.id, r);
-  }
   const recent = [...byId.values()].filter((r) => runId ? r.id === runId : !r.cleaned).sort((a, b) => b.createdAt - a.createdAt).slice(0, studio ? 50 : 8);
   return {
     generatedAt: Date.now(),
