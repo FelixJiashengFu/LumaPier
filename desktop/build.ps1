@@ -27,10 +27,29 @@ $version='1.0.4402.50'
 $webview=Join-Path $BuildDir 'webview2.nupkg'
 $nodeLicense=Join-Path $BuildDir 'node-LICENSE.txt'
 function Get-LumaPierDependency([string]$Url,[string]$Path,[string]$Digest){
-    if (!(Test-Path -LiteralPath $Path)){
-        Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing -TimeoutSec 90
+    $download=!(Test-Path -LiteralPath $Path)
+    $file=$Path
+    if ($download) { $file="$Path.$([Guid]::NewGuid()).part" }
+    try {
+        if ($download) {
+            # A busy CDN can return 503. Never cache a partial response.
+            for ($attempt=1; ; $attempt++) {
+                try {
+                    Invoke-WebRequest -Uri $Url -OutFile $file -UseBasicParsing -TimeoutSec 90 -ErrorAction Stop
+                    break
+                } catch {
+                    $status=[int]$_.Exception.Response.StatusCode
+                    if ($attempt -ge 4 -or $status -notin 0,408,429,500,502,503,504) { throw }
+                    Write-Warning "Download of $([IO.Path]::GetFileName($Path)) failed (HTTP $status). Retrying."
+                    Start-Sleep -Seconds ([Math]::Pow(2,$attempt))
+                }
+            }
+        }
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Digest){throw "Unexpected SHA-256: $Path"}
+        if ($download) { [IO.File]::Move($file,$Path) }
+    } finally {
+        if ($download) { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
     }
-    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Digest){throw "Unexpected SHA-256: $Path"}
 }
 Get-LumaPierDependency "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" $webview 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B'
 Get-LumaPierDependency 'https://raw.githubusercontent.com/nodejs/node/v24.24.0/LICENSE' $nodeLicense '0D3371E921EA91519C5FB046F169EB2FB3AC3A9CEE53D06A7E87604425DC491B'
