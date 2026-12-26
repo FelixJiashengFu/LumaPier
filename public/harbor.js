@@ -94,7 +94,18 @@ export function waves(p,mode,t) {
   if(night){
     const k=(Math.sin(t/2400)+1)*.5
     light(340,36,32,'#ffe680',k*.7)
-    for(let i=0;i<6;i++)line(340,36,340-Math.round(115*k),36+i*2,'#fff8c322')
+    // Draw each translucent ray separately so overlaps keep their brightness.
+    // For shallow slopes the rounded row changes only at half-row crossings.
+    const width=Math.round(115*k),beam='#fff8c322'
+    for(let h=0;h<=10;h+=2){
+      if(width<=h){line(340,36,340-width,36+h,beam);continue}
+      let start=0
+      for(let row=0;row<=h;row++){
+        const end=row===h?width+1:Math.ceil((row+.5)*width/h)
+        r(341-end,36+row,end-start,1,beam)
+        start=end
+      }
+    }
   }
   const x=Math.round(122+((t/1200+136)%183)),y=85+Math.round(Math.sin(t/760))
   r(x-9,y,18,2,'#58394a');r(x-7,y+2,13,1,'#58394a');r(x,y-18,1,18,'#553447')

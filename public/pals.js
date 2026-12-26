@@ -685,16 +685,25 @@ function stamp(ctx, groups, left, top) {
 
 // Each distinct frame occupies one 38 x 39 slot. Both scene and avatars
 // share this lazy atlas, so the browser normally draws one bitmap per pal.
+function createSheet() {
+  const frames = palCount * Object.keys(speed).length * 4 * 2
+  const width = 38*16, height = 39*Math.ceil(frames/16)
+  if (typeof OffscreenCanvas === 'function') {
+    const ctx = new OffscreenCanvas(width,height).getContext('2d')
+    if (ctx) return ctx
+  }
+  // Older WebViews can still cache frames in a detached canvas.
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  return canvas.getContext('2d')
+}
+
 function getFrame(kind, pose, phase, blink) {
   const key = kind + pose + phase + Number(blink)
   if (!cached.has(key)) {
-    if (sheet === undefined) {
-      sheet = null
-      if (typeof OffscreenCanvas === 'function') {
-        const frames = palCount * Object.keys(speed).length * 4 * 2
-        sheet = new OffscreenCanvas(38*16,39*Math.ceil(frames/16)).getContext('2d')
-      }
-    }
+    if (sheet === undefined) sheet = createSheet()
     const pixels = compile(kind,pose,phase,blink)
     if (sheet) {
       const u = (cached.size%16)*38, v = Math.floor(cached.size/16)*39

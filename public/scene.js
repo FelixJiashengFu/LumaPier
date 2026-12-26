@@ -6,6 +6,11 @@ import { drawPal } from './pals.js'
 import { keyOf, working } from './model.js'
 
 const desks=[[100,144],[412,144],[144,222],[368,222]]
+// Include the lamp glows and plants, without compositing five mostly
+// transparent 512 x 288 buffers on every frame.
+const railTop=208
+// An 8-pixel grid preserves the canvas gradient dither pattern.
+const deskOrigins=desks.map(([x,y])=>[Math.floor(x/8)*8-64,Math.floor(y/8)*8-48])
 export const stops=[...desks.map(([x,y],i)=>[x+(i%2?-6:6),y-3]),[256,128],[41,217],[435,210],[256,218]]
 const order={
   reading:[5,4,7],done:[4,5,7],idle:[4,5,7],waiting:[7,6],error:[6,7],testing:[3,1,6]
@@ -31,15 +36,21 @@ function course(old,b) {
   return {path:route,speed:Math.max(.099,distance/1250)}
 }
 export class Studio {
-  constructor(canvas,place) {
+  constructor(canvas,place,mode='sunset') {
     this.canvas=canvas
     this.ctx=canvas.getContext('2d',{alpha:false})
     this.brush=brushes(this.ctx)
     this.place=place
     this.crew=[]
-    this.fg=layer(512,288,railing)
-    this.tables=desks.map(([x,y],i)=>layer(512,288,p=>workshop(p).desk(x,y,i)))
-    this.theme('sunset')
+    this.fg=layer(512,288-railTop,p=>{
+      p.c.translate(0,-railTop)
+      railing(p)
+    })
+    this.tables=desks.map(([x,y],i)=>layer(136,88,p=>{
+      const [left,top]=deskOrigins[i]
+      workshop(p).desk(x-left,y-top,i)
+    }))
+    this.theme(mode)
   }
   theme(mode) {
     if(mode===this.mode)return
@@ -80,7 +91,7 @@ export class Studio {
     c.drawImage(this.sky,0,0);waves(p,this.mode,t);c.drawImage(this.room,0,0)
     const draw=[]
     for(const [i,[x,y]] of desks.entries())draw.push({y:y+15,paint:()=>{
-      c.drawImage(this.tables[i],0,0)
+      c.drawImage(this.tables[i],...deskOrigins[i])
       const pal=this.crew.find(a=>a.seat===i&&!a.path.length)
       if(pal){
         const f=working(pal.row.state)&&Math.floor(t/400)%3===0
@@ -123,7 +134,7 @@ export class Studio {
       const n=(Math.floor(t/140)+5*i)%16
       p.r(454+Math.sin(n/2)*2,77-n,2,2,'#ffebbe99')
     }
-    c.drawImage(this.fg,0,0)
+    c.drawImage(this.fg,0,railTop)
     for(let j=0;j<25;j++){
       const x=8+(83*j+Math.floor(t/230))%495
       if(x<224||x>289)p.r(x,273+j%15,randWidth(j),1,'#93dec377')
