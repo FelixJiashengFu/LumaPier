@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 const read = name => readFile(new URL('../public/'+name,import.meta.url),'utf8')
 const data = value => Buffer.from(value,'utf8').toString('base64')
 const imports={}
-for(const name of ['model','locale','pixel','furniture','harbor','room','scene','decor','panels','pals','companion','app']){
+for(const name of ['model','list','locale','pixel','furniture','harbor','room','scene','decor','panels','pals','companion','app']){
   const code=(await read(name+'.js')).replaceAll("from './","from 'lp/")
   imports['lp/'+name+'.js']='data:text/javascript;base64,'+data(code)
 }

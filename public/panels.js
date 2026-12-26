@@ -1,3 +1,4 @@
+import { liveList } from './list.js'
 import { keyOf } from './model.js'
 import { t, language, setLanguage, defaultName, isDefault, providers, states, sources, translatedDetail } from './locale.js'
 import { icons } from './decor.js'
@@ -173,6 +174,14 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
     const {demo}=info()
     heading(demo?t('演示日志',"Demo activity"):t('工作日志',"Activity"),'<div class="tabs" id="days"></div><div id="summary" class="hint"></div><div id="entries" class="timeline"></div><div id="note" hidden><label>留给自己的小记<textarea class="field" maxlength="1500" placeholder="下一步要做什么？"></textarea></label><small id="noted"></small></div>')
     const timeline=$('entries')
+    const syncEntries=liveList(timeline,ev=>[ev.at,ev.provider,ev.source,ev.state].join(':'),ev=>{
+      const entry=document.createElement('div');entry.className='entry'
+      const time=document.createElement('time');time.textContent=when(ev.at)
+      const name=document.createElement('span');name.textContent=providers[ev.provider]
+      const source=document.createElement('small');source.textContent=sources[ev.source];name.append(source)
+      entry.append(time,name,stateNode(ev.state))
+      return entry
+    })
     let selected,previous
     function fill(mode){
       selected=mode
@@ -187,18 +196,14 @@ export function setupPanels({prefs,portrait,stateNode,themes,save,stored,update,
       }
       const date=new Date()
       if(mode==='yesterday')date.setDate(date.getDate()-1)
-      const events=info().history.filter(ev=>stamp(new Date(ev.at))===stamp(date))
-      $('summary').textContent=stamp(date)+'　'+events.length+t(' 次状态变化，',' updates · ')+events.filter(ev=>ev.state==='done').length+t(' 次完成',' completed')+(demo?t(' · 模拟数据',' · Demo'):'')
-      const entries=$('entries');entries.replaceChildren()
-      if(!events.length){entries.className='timeline empty';entries.textContent=t('这一天还没有记录。',"No activity on this day.");return}
-      entries.className='timeline'
-      for(const ev of events){
-        const entry=document.createElement('div');entry.className='entry'
-        const time=document.createElement('time');time.textContent=when(ev.at)
-        const name=document.createElement('span');name.textContent=providers[ev.provider]
-        const source=document.createElement('small');source.textContent=sources[ev.source];name.append(source)
-        entry.append(time,name,stateNode(ev.state));entries.append(entry)
-      }
+      const day=stamp(date)
+      const events=previous.filter(ev=>stamp(new Date(ev.at))===day)
+      const summary=day+'　'+events.length+t(' 次状态变化，',' updates · ')+events.filter(ev=>ev.state==='done').length+t(' 次完成',' completed')+(demo?t(' · 模拟数据',' · Demo'):'')
+      if($('summary').textContent!==summary)$('summary').textContent=summary
+      if(timeline.classList.contains('empty')&&events.length)timeline.replaceChildren()
+      syncEntries(events)
+      timeline.classList.toggle('empty',!events.length)
+      if(!events.length)timeline.textContent=t('这一天还没有记录。',"No activity on this day.")
     }
     switchTabs($('days'),demo?{today:t('今天',"Today"),yesterday:t('昨天',"Yesterday")}:{today:t('今天',"Today"),yesterday:t('昨天',"Yesterday"),notes:t('小记',"Note")},'today',fill)
     fill('today')
