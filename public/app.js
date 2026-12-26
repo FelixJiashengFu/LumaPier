@@ -4,6 +4,7 @@ import { drawPortrait } from './pals.js'
 import { keyOf, tones, working } from './model.js'
 import { t, defaultName, isDefault, providers, states, sources, themes } from './locale.js'
 import { setupPanels } from './panels.js'
+import { liveList } from './list.js'
 import { companion } from './companion.js'
 
 const $=id=>document.getElementById(id)
@@ -42,7 +43,7 @@ function toast(text){
   toastTimer=setTimeout(()=>$('toast').hidden=true,2600)
 }
 const prefs={name:'灯岬工坊',theme:'sunset',labels:true,still:matchMedia('(prefers-reduced-motion: reduce)').matches,pals:{},...stored('settings',{})}
-let demo=preview||params.has('demo'),online=false,snapshot={agents:[],history:[]},rows=[],prior=[],focused='',lastSignature,lastStates
+let demo=preview||params.has('demo'),online=false,snapshot={agents:[],history:[]},rows=[],prior=[],focused='',lastStage
 let tags=new Map(),miniWindow,miniCtx,receivedAt
 if(isDefault(prefs.name))prefs.name=defaultName()
 const profiles=Object.keys(providers)
@@ -63,12 +64,12 @@ function advance(manual=false){
 }
 setInterval(advance,8500)
 const studio=new Studio($('room'),(key,x,y)=>{
-  const tag=tags.get(key)
+  const tag=tags.get(key)?.node
   if(!tag||tag.dataset.loc===x+','+y)return
   tag.dataset.loc=x+','+y
   tag.style.left=(x/512*100)+'%'
   tag.style.top=(y/288*100)+'%'
-})
+},currentMode())
 function currentMode(){
   const h=new Date().getHours()
   return prefs.theme!=='auto'?prefs.theme:h<6||h>=20?'night':h<16?'noon':'sunset'
@@ -81,7 +82,12 @@ function clock(){
     studio.theme(mode)
     icon('clock',{night:'moon',sunset:'sunset',noon:'sun'}[mode],themes[prefs.theme]+t(' · 点击切换光照'," · Switch lighting"))
     $('clock').dataset.value=prefs.theme
+    return true
   }
+  return false
+}
+function updateClock(){
+  if(clock())drawScene()
 }
 function portrait(kind){
   const cv=document.createElement('canvas')
@@ -95,13 +101,13 @@ function stateNode(state){
   return el
 }
 function raise(key){
-  for(const [k,tag] of tags)tag.classList.toggle('raised',k===key)
+  for(const [k,{node}] of tags)node.classList.toggle('raised',k===key)
 }
 function openProfile(key){
   if(document.body.classList.contains('compact'))return
   const row=rows.find(r=>keyOf(r)===key)
   if(!row)return
-  if(!tags.has(key)){focused=key;refresh(true)}
+  if(!tags.has(key)){focused=key;refresh()}
   panels.profile(row)
   if(row.source==='worker' && control){
     const jump=document.createElement('button')
@@ -111,48 +117,51 @@ function openProfile(key){
     $('detail').after(jump)
   }
 }
-function tagStatus(tag,row){
+const syncMembers=liveList($('members'),keyOf,row=>{
+  const key=keyOf(row)
+  const member=document.createElement('button')
+  member.dataset.key=key;member.className='member'
+  member.innerHTML='<span class="info"><span class="title"></span></span>'
+  member.onclick=()=>openProfile(key)
+  member.onmouseenter=member.onfocus=()=>raise(key)
+  member.onmouseleave=member.onblur=()=>raise('')
+  return member
+},(member,row,old)=>{
+  if(row.kind!==old?.kind){
+    member.querySelector('.portrait')?.remove()
+    member.prepend(portrait(row.kind))
+  }
+  if(row.name!==old?.name||row.source!==old?.source){
+    member.querySelector('.title').textContent=row.name
+    member.title=row.name+' · '+sources[row.source]
+  }
+  if(row.state!==old?.state){
+    member.querySelector('.state')?.remove()
+    member.querySelector('.info').append(stateNode(row.state))
+  }
+})
+const syncTags=liveList($('labels'),keyOf,row=>{
+  const key=keyOf(row)
+  const tag=document.createElement('button')
+  tag.dataset.key=key;tag.className='tag'
+  tag.innerHTML='<span><i class="dot"></i><label></label></span>'
+  tag.onclick=()=>openProfile(key)
+  return tag
+},(tag,row,old)=>{
+  if(row.name===old?.name&&row.state===old?.state)return
+  tag.querySelector('label').textContent=row.name
   tag.querySelector('.dot').style.color=tones[row.state]
   tag.title=row.name+' · '+states[row.state]
   tag.setAttribute('aria-label',tag.title)
-}
-function render(rows,onStage){
-  const members=$('members'),labels=$('labels')
-  const scrollX=members.scrollLeft
-  const active=document.activeElement?.dataset.key
-  members.replaceChildren();labels.replaceChildren();tags.clear()
-  if(!rows.length){
-    const blank=document.createElement('div');blank.className='blank'
-    blank.append(portrait(0),online?t('还没有活跃会话',"No active sessions"):t('等待本地服务连接',"Connecting to the local service"))
-    if(online){
-      const play=document.createElement('button');play.textContent=t('看看演示',"Try the demo");play.onclick=()=>switchMode(true)
-      blank.append(play)
-    }
-    members.append(blank)
+})
+function renderBlank(){
+  const blank=document.createElement('div');blank.className='blank'
+  blank.append(portrait(0),online?t('还没有活跃会话',"No active sessions"):t('等待本地服务连接',"Connecting to the local service"))
+  if(online){
+    const play=document.createElement('button');play.textContent=t('看看演示',"Try the demo");play.onclick=()=>switchMode(true)
+    blank.append(play)
   }
-  for(const row of rows){
-    const key=keyOf(row)
-    const member=document.createElement('button')
-    member.dataset.key=key;member.className='member'
-    member.innerHTML='<span class="info"><span class="title"></span></span>'
-    member.querySelector('.title').textContent=row.name
-    member.querySelector('.info').append(stateNode(row.state))
-    member.prepend(portrait(row.kind));member.title=row.name+' · '+sources[row.source]
-    member.onclick=()=>openProfile(key)
-    member.onmouseenter=member.onfocus=()=>raise(key)
-    member.onmouseleave=member.onblur=()=>raise('')
-    members.append(member)
-    if(!onStage.includes(row))continue
-    const tag=document.createElement('button')
-    tag.className='tag'
-    tag.innerHTML='<span><i class="dot"></i><label></label></span>'
-    tag.querySelector('label').textContent=row.name
-    tagStatus(tag,row)
-    tag.onclick=()=>openProfile(key)
-    labels.append(tag);tags.set(key,tag)
-  }
-  members.scrollLeft=scrollX
-  if(active)Array.from(members.children).find(el=>el.dataset.key===active)?.focus({preventScroll:true})
+  $('members').replaceChildren(blank)
 }
 function refresh(force=false){
   const actual=demo?demoInfo:online?snapshot.agents:[]
@@ -179,25 +188,22 @@ function refresh(force=false){
   const rank=r=>keyOf(r)===focused?-1:['waiting','error'].includes(r.state)?0:working(r.state)?1:2
   const stage=rows.slice().sort((a,b)=>rank(a)-rank(b)||b.at-a.at).slice(0,8)
   const onStage=rows.filter(r=>stage.includes(r))
-  const signature=JSON.stringify([demo,online,rows.map(r=>[keyOf(r),r.name,r.kind,r.source]),onStage.map(keyOf)])
-  const rebuild=force||signature!==lastSignature
-  if(rebuild||rows.some((row,i)=>row.state!==lastStates[i])){
-    if(rebuild)render(rows,onStage)
-    else{
-      // Keep focused buttons, scroll positions and the other portraits intact.
-      for(const [i,row] of rows.entries()){
-        if(row.state===lastStates[i])continue
-        $('members').children[i].querySelector('.state').replaceWith(stateNode(row.state))
-        const tag=tags.get(keyOf(row))
-        if(tag)tagStatus(tag,row)
-      }
-    }
+  const first=$('members').firstElementChild
+  if(rows.length&&first?.classList.contains('blank'))first.remove()
+  const members=syncMembers(rows,force)
+  const signature=JSON.stringify([demo,online,onStage.map(r=>[keyOf(r),r.name,r.kind,r.state])])
+  const stageChanged=force||signature!==lastStage
+  if(stageChanged){
+    if(!rows.length)renderBlank()
+    const active=document.activeElement
+    const key=active?.classList.contains('tag')&&active.dataset.key
+    tags=syncTags(onStage,force)
+    if(key&&!tags.has(key))members.get(key)?.node.focus({preventScroll:true})
     studio.assign(onStage)
-    lastStates=rows.map(row=>row.state)
-    lastSignature=signature
-    studio.paint(performance.now(),prefs.still)
-    paintMini()
+    lastStage=signature
   }
+  if(clock()||stageChanged)drawScene()
+  if(force)syncAnimation()
   panels.sync()
   const disconnected=viewer?t('配对电脑的服务已断开，正在重连…','Reconnecting to the paired computer…'):t('本机服务断开，正在重新连接…','Local service disconnected. Reconnecting…')
   const msg=demo?'':!online?disconnected:snapshot.scanError?t('自动识别暂时不可用，正在重试',"Session detection unavailable. Retrying…"):snapshot.saveError?t('工作日志写入失败，正在重试',"Unable to save activity. Retrying…"):''
@@ -213,7 +219,6 @@ function refresh(force=false){
   $('labels').hidden=!prefs.labels
   document.title=(demo?t('演示 · ',"Demo · "):'')+prefs.name+' | LumaPier'
   if(miniWindow)miniWindow.document.title=document.title
-  clock()
 }
 function switchMode(on){
   if(on===demo)return
@@ -278,7 +283,7 @@ $('demo').onclick=()=>demo?advance(true):switchMode(true)
 $('clock').onclick=()=>{
   const all=Object.keys(themes)
   prefs.theme=all[(all.indexOf(prefs.theme)+1)%all.length]
-  clock();save('settings',prefs);toast(themes[prefs.theme])
+  updateClock();save('settings',prefs);toast(themes[prefs.theme])
 }
 $('sound').onclick=async ()=>{
   try {
@@ -328,7 +333,8 @@ $('mini').onclick=async ()=>{
     doc.body.style='display:grid;place-items:center;background:#101526;margin:0;height:100vh;overflow:hidden'
     const cv=doc.createElement('canvas');cv.width=1024;cv.height=576;cv.style='image-rendering:pixelated;width:min(100vw,177.77vh)'
     doc.body.append(cv);miniCtx=cv.getContext('2d');miniCtx.imageSmoothingEnabled=false
-    win.addEventListener('pagehide',()=>{miniWindow=miniCtx=null},{once:true})
+    win.addEventListener('pagehide',()=>{miniWindow=miniCtx=null;syncAnimation()},{once:true})
+    syncAnimation()
     paintMini()
   }catch{toast(t('浏览器未能开启桌面小窗',"Unable to open a mini window"))}
 }
@@ -419,16 +425,26 @@ if(!preview){
   window.addEventListener('pageshow',e=>{if(e.persisted)connect()})
   connect()
 }
-let last=0
-function paint(){
-  const t=performance.now()
-  if(t-last<(prefs.still?900:58))return
-  studio.paint(t,prefs.still);paintMini();last=t
+// Reduced motion freezes the scene. State, lighting and settings changes
+// still paint synchronously, including the very first frame.
+let last=0,animationTimer
+function drawScene(){
+  last=performance.now()
+  studio.paint(last,prefs.still)
+  paintMini()
 }
-setInterval(()=>{
-  if(document.hidden&&!miniWindow)return
-  if(miniWindow)miniWindow.requestAnimationFrame(paint)
-  else requestAnimationFrame(paint)
-},60)
-setInterval(clock,1000)
+function paint(){
+  if(!prefs.still&&(!document.hidden||miniWindow)&&performance.now()-last>=58)drawScene()
+}
+function syncAnimation(){
+  if(prefs.still||document.hidden&&!miniWindow){
+    clearInterval(animationTimer)
+    animationTimer=undefined
+  }else{
+    animationTimer??=setInterval(()=>(miniWindow||window).requestAnimationFrame(paint),60)
+  }
+}
+document.addEventListener('visibilitychange',syncAnimation)
+setInterval(updateClock,1000)
 refresh()
+syncAnimation()

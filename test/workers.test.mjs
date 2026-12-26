@@ -219,6 +219,25 @@ test('local, ACP, cloud and unknown engines map to safe studio identities and st
   assert.ok(!JSON.stringify(agents).includes('private-'))
 })
 
+test('recent terminal tasks cannot crowd live or queued workers off a full stage', () => {
+  for (const state of ['done', 'failed', 'cancelled']) {
+    const data = board()
+    const tasks = data.runs[0].tasks = Array.from({ length: 100 }, (_, i) => ({
+      id: 'history-' + i, engine: 'codex', state, sessionId: 'private-' + i
+    }))
+    tasks.push({ id: 'waiting', engine: 'codex', state: 'queued' },
+      { id: 'live', engine: 'codex', state: 'running', role: 'review' })
+    const rows = project(data)
+    assert.equal(rows.length, 80)
+    const keys = new Set(rows.map(r => r.provider + ':' + r.id))
+    assert.ok(keys.has(tasks.at(-1).stageKey), state)
+    assert.ok(keys.has(tasks.at(-2).stageKey), state)
+    assert.equal(new Set(tasks.map(t => t.stageKey)).size, tasks.length)
+    assert.ok(!JSON.stringify(rows).includes('private-'))
+    assert.ok(tasks.every(t => !Object.hasOwn(t, 'sessionId')))
+  }
+})
+
 test('worker notifications share in-flight reads and follow a burst with one fresh snapshot', async t => {
   const { engine, call, get } = await fixture(t)
   let notify, release, reads=0

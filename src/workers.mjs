@@ -21,7 +21,7 @@ function providerOf(engine) {
 // Only hashed identities and coarse activity may enter the public ledger.
 // Authenticated UI joins titles to the same opaque keys in memory.
 export function project(board, now=Date.now()) {
-  const rows = []
+  const limit=80, running=[], queued=[], errors=[], finished=[]
   for (const run of board.runs) {
     for (const task of run.tasks) {
       const provider = providerOf(task.engine)
@@ -29,13 +29,18 @@ export function project(board, now=Date.now()) {
       const session = task.sessionId
       delete task.sessionId
       task.stageKey = provider+':'+id
-      if (!active.has(task.state) && now - (task.finishedAt || run.createdAt) > 480000) continue
+      const live = active.has(task.state)
+      if (!live && now - (task.finishedAt || run.createdAt) > 480000) continue
       const state = task.state === 'running' ? roles[task.role] || 'working' : stageStates[task.state] || 'idle'
+      const rows = live ? (task.state==='queued' ? queued : running) : (state==='error' ? errors : finished)
+      if (rows.length>=limit) continue
       const alias = session && typeof session === 'string' ? provider+':'+provider+'-'+digest(session).slice(0,12) : null
       rows.push({provider,id,state,alias,source:'worker',name:providers[provider],detail:'',at:Math.min(now,task.finishedAt||now)})
     }
   }
-  return rows.sort((a,b)=>Number(b.state!=='done'&&b.state!=='idle')-Number(a.state!=='done'&&a.state!=='idle')).slice(0,80)
+  // Keep errors visible ahead of idle portraits, reserving space for queued work.
+  const room = Math.max(0,limit-running.length-queued.length)
+  return running.concat(errors.slice(0,room),queued,finished).slice(0,limit)
 }
 
 function needsReview(name,args) {

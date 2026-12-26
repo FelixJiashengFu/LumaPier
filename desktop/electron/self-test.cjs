@@ -37,6 +37,26 @@ module.exports = async function selfTest(win, { root, runtime, port, scratch }, 
   assert.equal(await run("document.querySelector('#alias').value"), 'Unsaved')
   await run("document.getElementById('close').click()")
   await waitFor("/Done|已完成/.test(document.querySelector('.member .state')?.textContent)")
+  // The latest event should prepend one row without replacing the previous
+  // one or the agent's portrait. A midnight rollover can change the day tab.
+  await run(`document.getElementById('journal').click()
+    window.previousEntry = document.querySelector('#entries .entry')
+    window.previousPortrait = document.querySelector('.member .portrait')
+    window.journalDay = new Date().toDateString()`)
+  await report('reading')
+  await waitFor("document.querySelector('#entries .entry:first-child [data-state=reading]') || new Date().toDateString() !== window.journalDay")
+  assert.equal(await run("window.previousPortrait === document.querySelector('.member .portrait')"), true)
+  assert.equal(await run("!window.previousEntry || window.previousEntry.isConnected || new Date().toDateString() !== window.journalDay"), true)
+  await run("document.getElementById('close').click()")
+  await run(`document.getElementById('config').click()
+    document.getElementById('still').checked = true
+    document.getElementById('apply').click()`)
+  assert.equal(await run(`(() => {
+    const room = document.getElementById('room')
+    const before = room.toDataURL()
+    document.getElementById('clock').click()
+    return before !== room.toDataURL()
+  })()`), true)
   send('open:connect')
   await waitFor("document.getElementById('command')?.textContent.includes('bridge.mjs')")
   await run("document.getElementById('close').click()")
