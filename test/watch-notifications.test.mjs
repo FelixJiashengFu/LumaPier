@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -123,4 +125,70 @@ test('a missed write during registration triggers a single metadata reconciliati
   await sleep(160)
   assert.equal(wakes, 1)
   assert.equal(starts, 1)
+})
+
+test('an append reads only new bytes and the boundary, without retrying other failed logs', async t => {
+  const home = await temp(t)
+  let now = Date.now()
+  const day = new Date(now).toISOString().slice(0, 10).replaceAll('-', '/')
+  const dir = join(home, '.codex', 'sessions', day)
+  const path = join(dir, 'active.jsonl')
+  const other = join(home, '.gemini', 'tmp', 'work', 'chats', 'session-partial.json')
+  const line = (type, length) => JSON.stringify({
+    type: 'event_msg', timestamp: now, payload: { type, text: 'x'.repeat(length) }
+  }) + '\n'
+  await mkdir(dir, { recursive: true })
+  await mkdir(dirname(other), { recursive: true })
+  await writeFile(path, line('task_started', 400_000))
+  await writeFile(other, '{"messages":[')
+
+  // Inject precise hints; measure I/O volume instead of relying on timing.
+  const signals = new Map()
+  let bytes = 0, attempts = 0
+  const { open } = fs.promises
+  t.mock.method(fs, 'watch', (dir, options, fn) => {
+    signals.set(dir, fn)
+    return Object.assign(new EventEmitter(), { close() {} })
+  })
+  t.mock.method(fs.promises, 'open', async (file, ...args) => {
+    const handle = await open(file, ...args)
+    if (file === other) attempts++
+    if (file === path) {
+      const read = handle.read.bind(handle)
+      handle.read = async (...args) => {
+        const result = await read(...args)
+        bytes += result.bytesRead
+        return result
+      }
+    }
+    return handle
+  })
+  syncBuiltinESMExports()
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const scanner = createLocalScanner({ home, now: () => now, onChange() {} })
+  t.after(() => scanner.close())
+  assert.equal((await scanner())[0].state, 'thinking')
+  await sleep(200) // Consume the one-time subscription recheck before sending hints.
+  await scanner()
+  const initial = attempts
+  assert.ok(initial > 0)
+  for (const size of [20, 20_000, 300_000]) {
+    now += 50
+    bytes = 0
+    const record = line('task_complete', size)
+    await appendFile(path, record)
+    signals.get(dir)('change', 'active.jsonl')
+    const [row] = await scanner()
+    assert.equal(row.state, 'done')
+    assert.equal(row.at, now)
+    assert.ok(bytes <= Buffer.byteLength(record) + 128, 'unnecessary historical log bytes')
+    assert.equal(attempts, initial)
+  }
+  now += 4000
+  signals.get(dir)('change', 'active.jsonl')
+  await scanner()
+  assert.equal(attempts, initial + 1)
+  await appendFile(other, JSON.stringify({ type: 'user', timestamp: now }) + ']}')
+  signals.get(dirname(other))('change', 'session-partial.json')
+  assert.equal((await scanner())[0].provider, 'gemini')
 })

@@ -12,6 +12,7 @@ const decompress = zlib.zstdDecompress && promisify(zlib.zstdDecompress)
 const minute = 60_000
 const horizon = 6 * minute
 const chunk = 256 * 1024
+const overlap = 128
 const labels = {
   working: '正在执行工具', thinking: '正在处理本轮任务', reading: '正在查阅资料',
   writing: '正在修改内容', testing: '正在运行检查', waiting: '等待用户操作',
@@ -181,7 +182,7 @@ function parseTail(provider, data, truncated, observedAt, partial) {
 // Match an append boundary without retaining any text from local logs.
 // Truncation, file rotation or a different suffix forces a full tail parse.
 function fingerprint(bytes, end) {
-  return createHash('sha256').update(bytes.subarray(Math.max(0, end - 128), end)).digest('hex')
+  return createHash('sha256').update(bytes.subarray(Math.max(0, end - overlap), end)).digest('hex')
 }
 
 async function readLatest(file, previous) {
@@ -217,9 +218,16 @@ async function readLatest(file, previous) {
     // Keep only a byte offset for split Cursor records, never the text.
     const floor = observed ? previous.partial ?? previous.size : 0
     let start = size, tail = Buffer.alloc(0), event
-    // Short events dominate busy logs. Expand only when passive metadata,
-    // a partial line or compaction has hidden the latest recognised action.
-    for (const window of [8192, chunk, 8 * chunk]) {
+    // Stop expanding as soon as the appended bytes and their old boundary
+    // fit. Keep the normal windows as a fallback for in-place rewrites.
+    const windows = [8192, chunk, 8 * chunk]
+    let probe
+    if (previous?.boundary && !previous.retry && previous.ino === file.ino && size > previous.size) {
+      probe = size - previous.size + Math.min(overlap, previous.size)
+      const index = windows.findIndex(window => window >= probe)
+      if (index >= 0 && windows[index] !== probe) windows.splice(index, 0, probe)
+    }
+    for (const window of windows) {
       const offset = Math.max(floor, size - window)
       const extra = await read(start - offset, offset)
       if (extra.length !== start - offset) throw Error('Incomplete read')
@@ -229,8 +237,7 @@ async function readLatest(file, previous) {
         file.boundary = fingerprint(tail, tail.length)
       }
       const end = previous?.size - start
-      if (previous?.boundary && !previous.retry && previous.ino === file.ino && size > previous.size &&
-          end >= Math.min(128, previous.size) && fingerprint(tail, end) === previous.boundary) {
+      if (window === probe && fingerprint(tail, end) === previous.boundary) {
         // A stream of usage records should not repeatedly parse megabytes
         // of earlier actions. Only complete, verified boundaries qualify.
         event = parseTail(provider, tail.subarray(end), false)
@@ -431,7 +438,10 @@ export function createLocalScanner({
     await batch(recent, 3, async file => {
       const previous = cache.get(file.path)
       const same = previous && previous.ino === file.ino && file.size >= previous.size
-      if (same && !previous.retry && file.size === previous.size && file.mtimeMs === previous.mtimeMs) {
+      // An unrelated notification reuses the cached candidate. Retry a failed
+      // read only on a hint for that file or the regular active-log recheck.
+      if (file === previous ||
+          (same && !previous.retry && file.size === previous.size && file.mtimeMs === previous.mtimeMs)) {
         next.set(file.path, previous)
         return
       }
